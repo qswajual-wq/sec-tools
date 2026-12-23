@@ -20,9 +20,9 @@ use std::time::{Duration, Instant};
 pub use store::Credentials;
 
 pub const DEFAULT_API_URL: &str = "https://api-services.hostless.app";
-/// Address of the web login page (the adz-tool `/login` route). Empty means
-/// "not built in": the user must pass `--url` or set `LOGIN_URL_ENV`.
-pub const DEFAULT_LOGIN_URL: &str = "";
+/// The web login page (the adz-tool `/login` route). `--url` and
+/// `LOGIN_URL_ENV` override it.
+pub const DEFAULT_LOGIN_URL: &str = "https://adz-tool.vercel.app/login";
 pub const LOGIN_URL_ENV: &str = "SEC_TOOLS_LOGIN_URL";
 pub const API_URL_ENV: &str = "SEC_TOOLS_API_URL";
 

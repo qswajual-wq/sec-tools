@@ -58,7 +58,7 @@ const AUTH: Tool = Tool {
             fields: &[
                 Field {
                     label: "Login URL",
-                    help: "Web login page; leave empty to use $SEC_TOOLS_LOGIN_URL",
+                    help: "Web login page; leave empty for the default (adz-tool.vercel.app/login)",
                     kind: Kind::Text,
                     default: "",
                 },

@@ -35,7 +35,7 @@ enum Cmd {
 enum AuthCmd {
     /// Open the web login page, wait for the token and save it
     Login {
-        /// Web login page (default: $SEC_TOOLS_LOGIN_URL)
+        /// Web login page (default: $SEC_TOOLS_LOGIN_URL, then https://adz-tool.vercel.app/login)
         #[arg(long)]
         url: Option<String>,
         /// Only print the link, do not start a browser

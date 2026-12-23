@@ -60,7 +60,7 @@ PIN được nhập trên trang web `/login` của adz-tool, không nhập vào 
 
 ```sh
 # Mở trình duyệt, chờ đăng nhập xong rồi lưu token
-sec-tools auth login --url https://<web app>/login
+sec-tools auth login
 
 # Chỉ in link (máy không có trình duyệt), tự mở link trên chính máy này
 sec-tools auth login --no-browser
@@ -79,7 +79,7 @@ xong, trang gửi form POST token về cổng đó; sec-tools chỉ nhận yêu 
 
 | Biến môi trường | Tác dụng |
 |---|---|
-| `SEC_TOOLS_LOGIN_URL` | Địa chỉ trang đăng nhập, khỏi phải gõ `--url` mỗi lần. Phải là `https://` (hoặc `http://localhost` khi dev) |
+| `SEC_TOOLS_LOGIN_URL` | Địa chỉ trang đăng nhập, mặc định `https://adz-tool.vercel.app/login`; `--url` cũng đổi được. Phải là `https://` (hoặc `http://localhost` khi dev) |
 | `SEC_TOOLS_API_URL` | Địa chỉ api-services, mặc định `https://api-services.hostless.app` |
 | `SEC_TOOLS_CONFIG_DIR` | Thư mục chứa file token |
 
