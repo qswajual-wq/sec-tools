@@ -16,6 +16,10 @@ chọn hành động, điền tham số rồi nhấn Enter để chạy.
 | `Esc` | Quay lại |
 | `q` / `Ctrl-C` | Thoát (trong form chỉ `Ctrl-C`, vì `q` là ký tự nhập) |
 
+Mỗi lần mở, giao diện tự kiểm tra bản mới nhất trên GitHub Releases (cần `curl`
+và mạng). Nếu có bản mới hơn bản đang cài, một bảng thông báo hiện ra kèm lệnh
+cập nhật. Tắt việc kiểm tra bằng biến môi trường `SEC_TOOLS_NO_UPDATE_CHECK=1`.
+
 Mỗi tool cũng gọi trực tiếp được, tiện cho script: `sec-tools <tool> ...`.
 
 ## Tool: zipsort

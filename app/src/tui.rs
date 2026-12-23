@@ -1,13 +1,15 @@
 //! k9s-style terminal UI: pick a tool, pick an action, fill in the form, run.
 
 use crate::registry::{self, Action, Kind, Tool};
+use crate::update;
 use anyhow::Result;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Cell, Paragraph, Row, Table, TableState, Wrap};
+use ratatui::widgets::{Block, Cell, Clear, Padding, Paragraph, Row, Table, TableState, Wrap};
 use ratatui::{DefaultTerminal, Frame};
+use std::time::Duration;
 
 const ORANGE: Color = Color::Indexed(214);
 const BLUE: Color = Color::Indexed(39);
@@ -29,12 +31,19 @@ pub fn run() -> Result<()> {
 }
 
 fn event_loop(term: &mut DefaultTerminal, app: &mut App) -> Result<()> {
+    let newer = update::spawn_check();
     while !app.quit {
         term.draw(|f| draw(f, app))?;
-        if let Event::Key(key) = event::read()? {
-            if key.kind == KeyEventKind::Press {
-                app.on_key(key);
+        // Wake up regularly so the update notice can appear without a keypress.
+        if event::poll(Duration::from_millis(200))? {
+            if let Event::Key(key) = event::read()? {
+                if key.kind == KeyEventKind::Press {
+                    app.on_key(key);
+                }
             }
+        }
+        if let Ok(version) = newer.try_recv() {
+            app.notify_update(version);
         }
     }
     Ok(())
@@ -57,6 +66,9 @@ struct App {
     output: Vec<String>,
     ok: bool,
     scroll: usize,
+    /// Newer release found on the server, if any.
+    update: Option<String>,
+    update_popup: bool,
     quit: bool,
 }
 
@@ -71,8 +83,15 @@ impl App {
             output: Vec::new(),
             ok: true,
             scroll: 0,
+            update: None,
+            update_popup: false,
             quit: false,
         }
+    }
+
+    fn notify_update(&mut self, version: String) {
+        self.update = Some(version);
+        self.update_popup = true;
     }
 
     fn cur_tool(&self) -> &'static Tool {
@@ -86,6 +105,11 @@ impl App {
     fn on_key(&mut self, key: KeyEvent) {
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             self.quit = true;
+            return;
+        }
+        if self.update_popup {
+            // The notice is modal: the first key only closes it.
+            self.update_popup = false;
             return;
         }
         match self.screen {
@@ -188,6 +212,51 @@ fn draw(f: &mut Frame, app: &App) {
         Screen::Output => draw_output(f, app, body),
     }
     draw_crumbs(f, app, crumbs);
+    if app.update_popup {
+        draw_update_popup(f, app);
+    }
+}
+
+fn draw_update_popup(f: &mut Frame, app: &App) {
+    let Some(latest) = &app.update else { return };
+    let command = update::install_command();
+    let command_len = command.chars().count();
+    let bold = Style::new().add_modifier(Modifier::BOLD);
+    let lines = vec![
+        Line::raw(""),
+        Line::raw("A newer version of sec-tools is available."),
+        Line::raw(""),
+        Line::from(vec![
+            Span::styled("Installed  ", Style::new().fg(DIM)),
+            Span::styled(update::CURRENT, bold.fg(Color::Red)),
+            Span::styled("    Latest  ", Style::new().fg(DIM)),
+            Span::styled(latest.clone(), bold.fg(Color::Green)),
+        ]),
+        Line::raw(""),
+        Line::styled("Quit, then update with:", Style::new().fg(DIM)),
+        Line::styled(command, bold),
+        Line::raw(""),
+        Line::styled("Press any key to close", Style::new().fg(BLUE)),
+    ];
+    let area = f.area();
+    // Wide enough to show the command on one line when the terminal allows.
+    let width = (command_len as u16 + 6).max(50).min(area.width.saturating_sub(4));
+    // The command wraps at spaces, so leave room for the rows it may need.
+    let inner = width.saturating_sub(4).max(1) as usize;
+    let extra = if command_len > inner { command_len / inner + 1 } else { 0 };
+    let height = ((lines.len() + extra) as u16 + 2).min(area.height);
+    let text = Paragraph::new(lines).wrap(Wrap { trim: true }).alignment(Alignment::Center);
+    let popup = Rect {
+        x: area.x + (area.width - width) / 2,
+        y: area.y + (area.height - height) / 2,
+        width,
+        height,
+    };
+    let block = panel("update available", None, ORANGE)
+        .border_style(Style::new().fg(ORANGE))
+        .padding(Padding::horizontal(1));
+    f.render_widget(Clear, popup);
+    f.render_widget(text.block(block), popup);
 }
 
 fn draw_header(f: &mut Frame, app: &App, area: Rect) {
@@ -213,6 +282,10 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
             kv("Version:", env!("CARGO_PKG_VERSION").to_string()),
             kv("Tools:", registry::tools().len().to_string()),
             kv("Dir:", cwd),
+            match &app.update {
+                Some(v) => Line::styled(format!(" Update:  {v} available"), Style::new().fg(Color::Green)),
+                None => Line::raw(""),
+            },
         ]),
         info,
     );
@@ -423,6 +496,23 @@ mod tests {
         assert_eq!(app.screen, Screen::Tools);
         press(&mut app, KeyCode::Char('q'));
         assert!(app.quit);
+    }
+
+    #[test]
+    fn update_notice_shows_then_closes_on_first_key() {
+        let mut app = App::new();
+        assert!(!screen_text(&app).contains("update available"));
+        app.notify_update("9.9.9".to_string());
+        let text = screen_text(&app);
+        assert!(text.contains("update available"));
+        assert!(text.contains("9.9.9"));
+        assert!(text.contains("install.sh | sh"));
+
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.screen, Screen::Tools, "the key must close the notice, not open a tool");
+        let text = screen_text(&app);
+        assert!(!text.contains("update available"));
+        assert!(text.contains("Update:  9.9.9 available"), "header keeps a reminder");
     }
 
     #[test]

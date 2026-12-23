@@ -1,5 +1,6 @@
 mod registry;
 mod tui;
+mod update;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
