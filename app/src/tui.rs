@@ -9,6 +9,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Cell, Clear, Padding, Paragraph, Row, Table, TableState, Wrap};
 use ratatui::{DefaultTerminal, Frame};
+use std::io;
 use std::time::Duration;
 
 const ORANGE: Color = Color::Indexed(214);
@@ -23,9 +24,14 @@ const LOGO: [&str; 4] = [
     r"|___/___\___|   |_| \___/ \___/|____|___/",
 ];
 
+/// Set this variable to any value to skip the login check at startup.
+pub const NO_LOGIN_CHECK_ENV: &str = "SEC_TOOLS_NO_LOGIN_CHECK";
+
 pub fn run() -> Result<()> {
-    let mut term = ratatui::init();
     let mut app = App::new();
+    // Before the UI takes over the terminal, so the login link stays visible.
+    ensure_login(&mut app);
+    let mut term = ratatui::init();
     let res = event_loop(&mut term, &mut app);
     ratatui::restore();
     res?;
@@ -33,6 +39,38 @@ pub fn run() -> Result<()> {
     match app.install_update {
         Some(version) => update::install_and_restart(&version),
         None => Ok(()),
+    }
+}
+
+/// Start the browser login right away when there is no working token.
+/// When the server cannot be reached the UI opens anyway: tools that work
+/// offline stay usable, and a login could not succeed either.
+fn ensure_login(app: &mut App) {
+    if std::env::var_os(NO_LOGIN_CHECK_ENV).is_some() {
+        return;
+    }
+    let why = match auth::session(Duration::from_secs(5)) {
+        auth::Session::Valid { username } => {
+            app.user = Some(username);
+            return;
+        }
+        auth::Session::Unknown(_) => {
+            app.user = auth::saved_username();
+            return;
+        }
+        auth::Session::Missing => "You are not logged in.",
+        auth::Session::Expired => "Your login has expired.",
+    };
+    println!("{why} Starting the login...");
+    let opts = auth::LoginOpts {
+        login_url: None,
+        timeout: Duration::from_secs(300),
+        open_browser: true,
+        require_browser: false,
+    };
+    match auth::run_login(&opts, &mut io::stdout(), &mut io::stderr()) {
+        Ok(()) => app.user = auth::saved_username(),
+        Err(e) => app.show_login_failure(&format!("{e:#}")),
     }
 }
 
@@ -72,6 +110,8 @@ struct App {
     output: Vec<String>,
     ok: bool,
     scroll: usize,
+    /// Who is logged in, as far as known.
+    user: Option<String>,
     /// Newer release found on the server, if any.
     update: Option<String>,
     update_popup: bool,
@@ -93,6 +133,7 @@ impl App {
             output: Vec::new(),
             ok: true,
             scroll: 0,
+            user: None,
             update: None,
             update_popup: false,
             update_yes: true,
@@ -185,6 +226,28 @@ impl App {
         let res = (self.cur_action().run)(&self.values);
         self.output = res.text.lines().map(str::to_string).collect();
         self.ok = res.ok;
+        self.scroll = 0;
+        self.screen = Screen::Output;
+        if self.cur_tool().name == "auth" {
+            // Login and logout change who is shown in the header.
+            self.user = auth::saved_username();
+        }
+    }
+
+    /// Open on the failed result of `auth login`, so the reason is visible
+    /// and Esc leads to the login form for another try.
+    fn show_login_failure(&mut self, reason: &str) {
+        let tools = registry::tools();
+        let Some(tool) = tools.iter().position(|t| t.name == "auth") else { return };
+        let Some(action) = tools[tool].actions.iter().position(|a| a.name == "login") else { return };
+        (self.tool, self.action, self.field) = (tool, action, 0);
+        self.values = self.cur_action().fields.iter().map(|f| f.default.to_string()).collect();
+        self.output = vec![
+            format!("Error: {reason}"),
+            String::new(),
+            "You are not logged in. Press Esc to open the login form and try again.".to_string(),
+        ];
+        self.ok = false;
         self.scroll = 0;
         self.screen = Screen::Output;
     }
@@ -321,6 +384,7 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(
         Paragraph::new(vec![
             kv("Version:", env!("CARGO_PKG_VERSION").to_string()),
+            kv("User:", app.user.clone().unwrap_or_else(|| "not logged in".to_string())),
             kv("Tools:", registry::tools().len().to_string()),
             kv("Dir:", cwd),
             match &app.update {
@@ -538,6 +602,26 @@ mod tests {
         assert_eq!(app.screen, Screen::Tools);
         press(&mut app, KeyCode::Char('q'));
         assert!(app.quit);
+    }
+
+    #[test]
+    fn a_failed_startup_login_is_shown_and_esc_opens_the_login_form() {
+        let mut app = App::new();
+        app.show_login_failure("timed out waiting for the login");
+        let text = screen_text(&app);
+        assert!(text.contains("failed"));
+        assert!(text.contains("Error: timed out waiting for the login"));
+        assert!(text.contains("not logged in"));
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.screen, Screen::Form);
+        assert_eq!((app.cur_tool().name, app.cur_action().name), ("auth", "login"));
+    }
+
+    #[test]
+    fn header_shows_the_logged_in_user() {
+        let mut app = App::new();
+        app.user = Some("quang".to_string());
+        assert!(screen_text(&app).contains("User:    quang"));
     }
 
     fn app_with_update() -> App {

@@ -154,6 +154,38 @@ pub fn run_logout(out: &mut dyn Write, err: &mut dyn Write) -> Result<()> {
     Ok(())
 }
 
+/// What is known about the saved login without involving the user.
+#[derive(Debug, PartialEq)]
+pub enum Session {
+    Valid { username: String },
+    /// No usable token on this machine.
+    Missing,
+    /// The server no longer accepts the saved token.
+    Expired,
+    /// Could not find out (offline, server error): the reason.
+    Unknown(String),
+}
+
+/// Check the saved token against the server, waiting at most `timeout`.
+pub fn session(timeout: Duration) -> Session {
+    let creds = match store::load() {
+        Ok(Some(creds)) => creds,
+        Ok(None) => return Session::Missing,
+        Err(e) => return Session::Unknown(format!("{e:#}")),
+    };
+    match api_within("GET", "/auth/me", &creds.token, timeout) {
+        Ok((200, body)) => Session::Valid { username: json_string(&body, "username").unwrap_or(creds.username) },
+        Ok((401, _)) => Session::Expired,
+        Ok((status, _)) => Session::Unknown(format!("server answered HTTP {status}")),
+        Err(e) => Session::Unknown(format!("{e:#}")),
+    }
+}
+
+/// Name stored with the saved token; no server call.
+pub fn saved_username() -> Option<String> {
+    store::load().ok().flatten().map(|c| c.username).filter(|u| !u.is_empty())
+}
+
 /// The saved token, for other tools that call the API.
 pub fn saved_token() -> Result<Option<String>> {
     Ok(store::load()?.map(|c| c.token))
@@ -162,12 +194,16 @@ pub fn saved_token() -> Result<Option<String>> {
 /// Call the API with the bearer token. The token goes to curl through a
 /// config on stdin, so it never shows up in the process list.
 fn api(method: &str, path: &str, token: &str) -> Result<(u16, String)> {
+    api_within(method, path, token, Duration::from_secs(15))
+}
+
+fn api_within(method: &str, path: &str, token: &str, timeout: Duration) -> Result<(u16, String)> {
     if !store::valid_token(token) {
         bail!("the saved token is malformed; run `sec-tools auth login`");
     }
     let url = format!("{}{path}", api_url());
     let mut child = Command::new("curl")
-        .args(["-sS", "--max-time", "15", "-X", method, "-K", "-", "-w", "\n%{http_code}", &url])
+        .args(["-sS", "--max-time", &timeout.as_secs().max(1).to_string(), "-X", method, "-K", "-", "-w", "\n%{http_code}", &url])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

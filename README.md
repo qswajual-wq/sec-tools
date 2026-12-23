@@ -26,6 +26,13 @@ Tự cập nhật cần `curl`, `tar` và quyền ghi vào thư mục chứa bin
 bản đang cài được giữ nguyên. Tắt việc kiểm tra bằng biến môi trường
 `SEC_TOOLS_NO_UPDATE_CHECK=1`.
 
+Mỗi lần mở, giao diện cũng kiểm tra token đăng nhập (xem [Tool: auth](#tool-auth)).
+Nếu chưa có token hoặc token đã hết hạn, việc đăng nhập bắt đầu ngay: trình duyệt
+mở trang nhập PIN, xong thì giao diện mới hiện ra, góc trên ghi `User: <tên>`.
+Nếu không liên lạc được server (mất mạng) thì giao diện vẫn mở bình thường. Nếu
+đăng nhập thất bại, giao diện mở ở màn hình báo lỗi, nhấn `Esc` để thử lại. Bỏ qua
+bước này bằng `SEC_TOOLS_NO_LOGIN_CHECK=1`. Gọi tool trực tiếp thì không kiểm tra.
+
 Mỗi tool cũng gọi trực tiếp được, tiện cho script: `sec-tools <tool> ...`.
 
 ## Tool: zipsort
