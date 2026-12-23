@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
+auth = { path = "../tools/auth" }
 clap = { version = "4", features = ["derive"] }
 ratatui = "0.30"
 zipsort = { path = "../tools/zipsort" }

@@ -1,0 +1,11 @@
+[package]
+name = "auth"
+version = "0.1.0"
+edition = "2021"
+description = "Log in to api-services with a PIN in the browser and keep the bearer token"
+license = "MIT"
+repository = "https://github.com/qswajual-wq/sec-tools"
+
+[dependencies]
+anyhow = "1"
+getrandom = "0.3"

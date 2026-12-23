@@ -53,6 +53,43 @@ một folder và in cảnh báo (tool không tách nội dung zip).
 heic, heif, avif, svg (không phân biệt hoa thường). Bỏ qua `__MACOSX/` và
 file `._*`.
 
+## Tool: auth
+
+Đăng nhập vào api-services bằng mã PIN 6 số và lưu Bearer token trên máy.
+PIN được nhập trên trang web `/login` của adz-tool, không nhập vào sec-tools.
+
+```sh
+# Mở trình duyệt, chờ đăng nhập xong rồi lưu token
+sec-tools auth login --url https://<web app>/login
+
+# Chỉ in link (máy không có trình duyệt), tự mở link trên chính máy này
+sec-tools auth login --no-browser
+
+# Máy ở xa (SSH): mở /login trên máy khác, copy token rồi dán vào
+sec-tools auth login --paste
+
+sec-tools auth status   # đang đăng nhập bằng user nào, token còn dùng được không
+sec-tools auth logout   # huỷ token trên server và xoá khỏi máy
+```
+
+Cách hoạt động: `login` mở một cổng ngẫu nhiên trên `127.0.0.1`, mở trang
+`/login?redirect_uri=http://127.0.0.1:<port>/callback&state=<ngẫu nhiên>`. Nhập PIN
+xong, trang gửi form POST token về cổng đó; sec-tools chỉ nhận yêu cầu có đúng
+`state` của lần đăng nhập này. Mặc định chờ 300 giây (`--timeout`).
+
+| Biến môi trường | Tác dụng |
+|---|---|
+| `SEC_TOOLS_LOGIN_URL` | Địa chỉ trang đăng nhập, khỏi phải gõ `--url` mỗi lần. Phải là `https://` (hoặc `http://localhost` khi dev) |
+| `SEC_TOOLS_API_URL` | Địa chỉ api-services, mặc định `https://api-services.hostless.app` |
+| `SEC_TOOLS_CONFIG_DIR` | Thư mục chứa file token |
+
+Token lưu ở `~/.config/sec-tools/credentials` (Windows: `%APPDATA%\sec-tools\credentials`),
+chỉ chủ máy đọc được (0600). Mỗi lần đăng nhập lại, server huỷ token cũ, nên đăng
+nhập ở máy thứ hai sẽ làm máy thứ nhất phải đăng nhập lại. `status` và `logout` cần `curl`.
+
+Trong giao diện terminal, `auth login` làm màn hình đứng yên cho tới khi đăng nhập
+xong hoặc hết thời gian chờ (mặc định 120 giây).
+
 ## Cài đặt
 
 ### Cách 1: không cần Rust (Linux / macOS)

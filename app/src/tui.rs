@@ -136,11 +136,24 @@ impl App {
             KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') => {
                 self.field = 0;
                 self.values = self.cur_action().fields.iter().map(|f| f.default.to_string()).collect();
-                self.screen = Screen::Form;
+                if self.values.is_empty() {
+                    // Nothing to fill in: run right away.
+                    self.run_action();
+                } else {
+                    self.screen = Screen::Form;
+                }
             }
             KeyCode::Esc | KeyCode::Left | KeyCode::Char('h') if !on_tools => self.screen = Screen::Tools,
             _ => {}
         }
+    }
+
+    fn run_action(&mut self) {
+        let res = (self.cur_action().run)(&self.values);
+        self.output = res.text.lines().map(str::to_string).collect();
+        self.ok = res.ok;
+        self.scroll = 0;
+        self.screen = Screen::Output;
     }
 
     fn on_form_key(&mut self, key: KeyEvent) {
@@ -152,13 +165,7 @@ impl App {
             KeyCode::Esc => self.screen = Screen::Actions,
             KeyCode::Down | KeyCode::Tab => self.field = (self.field + 1) % len,
             KeyCode::Up | KeyCode::BackTab => self.field = (self.field + len - 1) % len,
-            KeyCode::Enter => {
-                let res = (self.cur_action().run)(&self.values);
-                self.output = res.text.lines().map(str::to_string).collect();
-                self.ok = res.ok;
-                self.scroll = 0;
-                self.screen = Screen::Output;
-            }
+            KeyCode::Enter => self.run_action(),
             KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right if toggle => {
                 *value = (value != "true").to_string();
             }
@@ -174,7 +181,10 @@ impl App {
         let last = self.output.len().saturating_sub(1);
         match key.code {
             KeyCode::Char('q') => self.quit = true,
-            KeyCode::Esc | KeyCode::Enter | KeyCode::Left | KeyCode::Char('h') => self.screen = Screen::Form,
+            KeyCode::Esc | KeyCode::Enter | KeyCode::Left | KeyCode::Char('h') => {
+                // An action without fields has no form to go back to.
+                self.screen = if self.values.is_empty() { Screen::Actions } else { Screen::Form };
+            }
             KeyCode::Down | KeyCode::Char('j') => self.scroll = (self.scroll + 1).min(last),
             KeyCode::Up | KeyCode::Char('k') => self.scroll = self.scroll.saturating_sub(1),
             KeyCode::PageDown | KeyCode::Char(' ') => self.scroll = (self.scroll + 10).min(last),
@@ -463,7 +473,8 @@ mod tests {
     fn lists_tools_on_start() {
         let app = App::new();
         let text = screen_text(&app);
-        assert!(text.contains("tools[1]"));
+        assert!(text.contains("tools[2]"));
+        assert!(text.contains("auth"));
         assert!(text.contains("zipsort"));
     }
 
@@ -523,6 +534,22 @@ mod tests {
         press(&mut app, KeyCode::Char('q'));
         assert!(!app.quit);
         assert_eq!(app.values[0], ".q");
+    }
+
+    #[test]
+    fn an_action_without_fields_runs_at_once_and_goes_back_to_the_list() {
+        let dir = std::env::temp_dir().join(format!("sec-tools-tui-{}", std::process::id()));
+        std::env::set_var("SEC_TOOLS_CONFIG_DIR", &dir);
+        let mut app = App::new();
+        press(&mut app, KeyCode::Down); // zipsort -> auth
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::End); // logout: no fields, and no saved token here
+        assert_eq!(app.cur_action().name, "logout");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.screen, Screen::Output);
+        assert!(screen_text(&app).contains("Not logged in."));
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.screen, Screen::Actions);
     }
 
     #[test]

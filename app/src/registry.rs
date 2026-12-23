@@ -7,6 +7,7 @@
 use anyhow::{bail, Context, Result};
 use std::io::Write;
 use std::path::PathBuf;
+use std::time::Duration;
 
 pub struct Tool {
     pub name: &'static str,
@@ -17,6 +18,7 @@ pub struct Tool {
 pub struct Action {
     pub name: &'static str,
     pub desc: &'static str,
+    /// May be empty: the action then runs as soon as it is selected.
     pub fields: &'static [Field],
     /// Receives one value per field, in order ("true"/"false" for toggles).
     pub run: fn(&[String]) -> Outcome,
@@ -44,7 +46,59 @@ pub fn tools() -> &'static [Tool] {
     TOOLS
 }
 
-static TOOLS: &[Tool] = &[Tool {
+static TOOLS: &[Tool] = &[ZIPSORT, AUTH];
+
+const AUTH: Tool = Tool {
+    name: "auth",
+    desc: "Log in to api-services with a PIN in the browser, keep the token",
+    actions: &[
+        Action {
+            name: "login",
+            desc: "Open the web login page and wait for the token",
+            fields: &[
+                Field {
+                    label: "Login URL",
+                    help: "Web login page; leave empty to use $SEC_TOOLS_LOGIN_URL",
+                    kind: Kind::Text,
+                    default: "",
+                },
+                Field {
+                    label: "Timeout",
+                    help: "Seconds to wait for the browser login; this screen is frozen meanwhile",
+                    kind: Kind::Text,
+                    default: "120",
+                },
+            ],
+            run: |v| {
+                capture(|out, err| {
+                    let secs: u64 = v[1].trim().parse().context("Timeout must be a whole number of seconds")?;
+                    let opts = auth::LoginOpts {
+                        login_url: Some(v[0].clone()),
+                        timeout: Duration::from_secs(secs),
+                        open_browser: true,
+                        // The link cannot be shown while this screen waits.
+                        require_browser: true,
+                    };
+                    auth::run_login(&opts, out, err)
+                })
+            },
+        },
+        Action {
+            name: "status",
+            desc: "Show who is logged in and whether the token still works",
+            fields: &[],
+            run: |_| capture(auth::run_status),
+        },
+        Action {
+            name: "logout",
+            desc: "Revoke the token on the server and remove it from this machine",
+            fields: &[],
+            run: |_| capture(auth::run_logout),
+        },
+    ],
+};
+
+const ZIPSORT: Tool = Tool {
     name: "zipsort",
     desc: "Count images in zip files, pack zips into capped folders",
     actions: &[
@@ -100,7 +154,7 @@ static TOOLS: &[Tool] = &[Tool {
             },
         },
     ],
-}];
+};
 
 const INPUT: Field = Field {
     label: "Input",
