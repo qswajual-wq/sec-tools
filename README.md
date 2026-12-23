@@ -17,8 +17,14 @@ chọn hành động, điền tham số rồi nhấn Enter để chạy.
 | `q` / `Ctrl-C` | Thoát (trong form chỉ `Ctrl-C`, vì `q` là ký tự nhập) |
 
 Mỗi lần mở, giao diện tự kiểm tra bản mới nhất trên GitHub Releases (cần `curl`
-và mạng). Nếu có bản mới hơn bản đang cài, một bảng thông báo hiện ra kèm lệnh
-cập nhật. Tắt việc kiểm tra bằng biến môi trường `SEC_TOOLS_NO_UPDATE_CHECK=1`.
+và mạng). Nếu có bản mới hơn bản đang cài, một bảng hỏi "Update now?" hiện ra:
+
+- **Yes** (`Enter` hoặc `y`): tải bản mới, thay binary đang chạy rồi mở lại giao diện.
+- **No** (`n` hoặc `Esc`): bỏ qua. Nhấn `u` ở màn hình danh sách để hỏi lại.
+
+Tự cập nhật cần `curl`, `tar` và quyền ghi vào thư mục chứa binary; nếu lỗi thì
+bản đang cài được giữ nguyên. Tắt việc kiểm tra bằng biến môi trường
+`SEC_TOOLS_NO_UPDATE_CHECK=1`.
 
 Mỗi tool cũng gọi trực tiếp được, tiện cho script: `sec-tools <tool> ...`.
 

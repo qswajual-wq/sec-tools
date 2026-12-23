@@ -25,9 +25,15 @@ const LOGO: [&str; 4] = [
 
 pub fn run() -> Result<()> {
     let mut term = ratatui::init();
-    let res = event_loop(&mut term, &mut App::new());
+    let mut app = App::new();
+    let res = event_loop(&mut term, &mut app);
     ratatui::restore();
-    res
+    res?;
+    // Update only after the terminal is back to normal, so progress is visible.
+    match app.install_update {
+        Some(version) => update::install_and_restart(&version),
+        None => Ok(()),
+    }
 }
 
 fn event_loop(term: &mut DefaultTerminal, app: &mut App) -> Result<()> {
@@ -69,6 +75,10 @@ struct App {
     /// Newer release found on the server, if any.
     update: Option<String>,
     update_popup: bool,
+    /// Which button of the update popup is highlighted.
+    update_yes: bool,
+    /// Set when the user accepted the update: install this version on exit.
+    install_update: Option<String>,
     quit: bool,
 }
 
@@ -85,6 +95,8 @@ impl App {
             scroll: 0,
             update: None,
             update_popup: false,
+            update_yes: true,
+            install_update: None,
             quit: false,
         }
     }
@@ -92,6 +104,25 @@ impl App {
     fn notify_update(&mut self, version: String) {
         self.update = Some(version);
         self.update_popup = true;
+        self.update_yes = true;
+    }
+
+    fn on_update_key(&mut self, key: KeyEvent) {
+        let answer = match key.code {
+            KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::BackTab | KeyCode::Char('h' | 'l') => {
+                self.update_yes = !self.update_yes;
+                return;
+            }
+            KeyCode::Char('y' | 'Y') => true,
+            KeyCode::Char('n' | 'N') | KeyCode::Esc => false,
+            KeyCode::Enter => self.update_yes,
+            _ => return,
+        };
+        self.update_popup = false;
+        if answer {
+            self.install_update = self.update.clone();
+            self.quit = true;
+        }
     }
 
     fn cur_tool(&self) -> &'static Tool {
@@ -108,8 +139,8 @@ impl App {
             return;
         }
         if self.update_popup {
-            // The notice is modal: the first key only closes it.
-            self.update_popup = false;
+            // The question is modal: keys answer it and never reach the screen below.
+            self.on_update_key(key);
             return;
         }
         match self.screen {
@@ -125,6 +156,8 @@ impl App {
         let sel = if on_tools { &mut self.tool } else { &mut self.action };
         match key.code {
             KeyCode::Char('q') => self.quit = true,
+            // Ask again after an earlier "No".
+            KeyCode::Char('u') if self.update.is_some() => self.update_popup = true,
             KeyCode::Down | KeyCode::Char('j') => *sel = (*sel + 1) % len,
             KeyCode::Up | KeyCode::Char('k') => *sel = (*sel + len - 1) % len,
             KeyCode::Home | KeyCode::Char('g') => *sel = 0,
@@ -229,9 +262,11 @@ fn draw(f: &mut Frame, app: &App) {
 
 fn draw_update_popup(f: &mut Frame, app: &App) {
     let Some(latest) = &app.update else { return };
-    let command = update::install_command();
-    let command_len = command.chars().count();
     let bold = Style::new().add_modifier(Modifier::BOLD);
+    let button = |label: &'static str, selected: bool| {
+        let style = if selected { bold.bg(ORANGE).fg(Color::Black) } else { Style::new().fg(DIM) };
+        Span::styled(format!("  {label}  "), style)
+    };
     let lines = vec![
         Line::raw(""),
         Line::raw("A newer version of sec-tools is available."),
@@ -243,19 +278,15 @@ fn draw_update_popup(f: &mut Frame, app: &App) {
             Span::styled(latest.clone(), bold.fg(Color::Green)),
         ]),
         Line::raw(""),
-        Line::styled("Quit, then update with:", Style::new().fg(DIM)),
-        Line::styled(command, bold),
+        Line::styled("Update now?", bold),
         Line::raw(""),
-        Line::styled("Press any key to close", Style::new().fg(BLUE)),
+        Line::from(vec![button("Yes", app.update_yes), Span::raw("   "), button("No", !app.update_yes)]),
+        Line::raw(""),
+        Line::styled("<←/→> choose   <enter> confirm   <y>/<n>", Style::new().fg(BLUE)),
     ];
     let area = f.area();
-    // Wide enough to show the command on one line when the terminal allows.
-    let width = (command_len as u16 + 6).max(50).min(area.width.saturating_sub(4));
-    // The command wraps at spaces, so leave room for the rows it may need.
-    let inner = width.saturating_sub(4).max(1) as usize;
-    let extra = if command_len > inner { command_len / inner + 1 } else { 0 };
-    let height = ((lines.len() + extra) as u16 + 2).min(area.height);
-    let text = Paragraph::new(lines).wrap(Wrap { trim: true }).alignment(Alignment::Center);
+    let width = 54.min(area.width.saturating_sub(4));
+    let height = (lines.len() as u16 + 2).min(area.height);
     let popup = Rect {
         x: area.x + (area.width - width) / 2,
         y: area.y + (area.height - height) / 2,
@@ -266,7 +297,7 @@ fn draw_update_popup(f: &mut Frame, app: &App) {
         .border_style(Style::new().fg(ORANGE))
         .padding(Padding::horizontal(1));
     f.render_widget(Clear, popup);
-    f.render_widget(text.block(block), popup);
+    f.render_widget(Paragraph::new(lines).alignment(Alignment::Center).block(block), popup);
 }
 
 fn draw_header(f: &mut Frame, app: &App, area: Rect) {
@@ -293,7 +324,7 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
             kv("Tools:", registry::tools().len().to_string()),
             kv("Dir:", cwd),
             match &app.update {
-                Some(v) => Line::styled(format!(" Update:  {v} available"), Style::new().fg(Color::Green)),
+                Some(v) => Line::styled(format!(" Update:  {v} available <u>"), Style::new().fg(Color::Green)),
                 None => Line::raw(""),
             },
         ]),
@@ -509,21 +540,53 @@ mod tests {
         assert!(app.quit);
     }
 
-    #[test]
-    fn update_notice_shows_then_closes_on_first_key() {
+    fn app_with_update() -> App {
         let mut app = App::new();
-        assert!(!screen_text(&app).contains("update available"));
         app.notify_update("9.9.9".to_string());
-        let text = screen_text(&app);
+        app
+    }
+
+    #[test]
+    fn update_popup_asks_yes_or_no() {
+        assert!(!screen_text(&App::new()).contains("update available"));
+        let text = screen_text(&app_with_update());
         assert!(text.contains("update available"));
         assert!(text.contains("9.9.9"));
-        assert!(text.contains("install.sh | sh"));
+        assert!(text.contains("Yes") && text.contains("No"));
+    }
 
-        press(&mut app, KeyCode::Enter);
-        assert_eq!(app.screen, Screen::Tools, "the key must close the notice, not open a tool");
-        let text = screen_text(&app);
-        assert!(!text.contains("update available"));
-        assert!(text.contains("Update:  9.9.9 available"), "header keeps a reminder");
+    #[test]
+    fn answering_no_closes_the_popup_and_keeps_a_reminder() {
+        for keys in [vec![KeyCode::Char('n')], vec![KeyCode::Esc], vec![KeyCode::Right, KeyCode::Enter]] {
+            let mut app = app_with_update();
+            for key in keys {
+                press(&mut app, key);
+            }
+            assert!(!app.update_popup && !app.quit);
+            assert_eq!(app.install_update, None);
+            assert_eq!(app.screen, Screen::Tools, "keys must not reach the list under the popup");
+            assert!(screen_text(&app).contains("Update:  9.9.9 available"));
+        }
+    }
+
+    #[test]
+    fn answering_yes_quits_to_install_that_version() {
+        for key in [KeyCode::Enter, KeyCode::Char('y')] {
+            let mut app = app_with_update();
+            press(&mut app, key);
+            assert!(app.quit);
+            assert_eq!(app.install_update.as_deref(), Some("9.9.9"));
+        }
+    }
+
+    #[test]
+    fn other_keys_do_not_answer_and_u_reopens_the_popup() {
+        let mut app = app_with_update();
+        press(&mut app, KeyCode::Char('j'));
+        assert!(app.update_popup, "a stray key must not dismiss the question");
+        press(&mut app, KeyCode::Char('n'));
+        press(&mut app, KeyCode::Char('u'));
+        assert!(app.update_popup);
     }
 
     #[test]
