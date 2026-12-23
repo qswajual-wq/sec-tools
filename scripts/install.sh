@@ -1,11 +1,11 @@
 #!/bin/sh
-# Install zipsort from GitHub Releases. No Rust needed.
+# Install sec-tools from GitHub Releases. No Rust needed.
 #   curl -fsSL https://raw.githubusercontent.com/qswajual-wq/sec-tools/main/scripts/install.sh | sh
 # Options via env: BIN_DIR (default ~/.local/bin), VERSION (default latest, e.g. v0.1.0)
 set -eu
 
 REPO="qswajual-wq/sec-tools"
-NAME="zipsort"
+NAME="sec-tools"
 BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
 VERSION="${VERSION:-latest}"
 
@@ -43,3 +43,4 @@ case ":$PATH:" in
   *) echo "Add to PATH:  export PATH=\"$BIN_DIR:\$PATH\"" ;;
 esac
 "$BIN_DIR/$NAME" --version
+echo "Run '$NAME' to open the tool picker."

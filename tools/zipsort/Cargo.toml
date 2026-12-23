@@ -6,11 +6,6 @@ description = "Count images inside zip files and pack the zips into folders with
 license = "MIT"
 repository = "https://github.com/qswajual-wq/sec-tools"
 
-[[bin]]
-name = "zipsort"
-path = "src/main.rs"
-
 [dependencies]
 anyhow = "1"
-clap = { version = "4", features = ["derive"] }
 zip = { version = "9", default-features = false }

@@ -1,0 +1,448 @@
+//! k9s-style terminal UI: pick a tool, pick an action, fill in the form, run.
+
+use crate::registry::{self, Action, Kind, Tool};
+use anyhow::Result;
+use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::layout::{Alignment, Constraint, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Cell, Paragraph, Row, Table, TableState, Wrap};
+use ratatui::{DefaultTerminal, Frame};
+
+const ORANGE: Color = Color::Indexed(214);
+const BLUE: Color = Color::Indexed(39);
+const AQUA: Color = Color::Cyan;
+const DIM: Color = Color::DarkGray;
+
+const LOGO: [&str; 4] = [
+    r" ___ ___ ___   _____ ___   ___  _    ___ ",
+    r"/ __| __/ __|_|_   _/ _ \ / _ \| |  / __|",
+    r"\__ \ _| (_|___|| || (_) | (_) | |__\__ \",
+    r"|___/___\___|   |_| \___/ \___/|____|___/",
+];
+
+pub fn run() -> Result<()> {
+    let mut term = ratatui::init();
+    let res = event_loop(&mut term, &mut App::new());
+    ratatui::restore();
+    res
+}
+
+fn event_loop(term: &mut DefaultTerminal, app: &mut App) -> Result<()> {
+    while !app.quit {
+        term.draw(|f| draw(f, app))?;
+        if let Event::Key(key) = event::read()? {
+            if key.kind == KeyEventKind::Press {
+                app.on_key(key);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(PartialEq, Clone, Copy, Debug)]
+enum Screen {
+    Tools,
+    Actions,
+    Form,
+    Output,
+}
+
+struct App {
+    screen: Screen,
+    tool: usize,
+    action: usize,
+    field: usize,
+    values: Vec<String>,
+    output: Vec<String>,
+    ok: bool,
+    scroll: usize,
+    quit: bool,
+}
+
+impl App {
+    fn new() -> Self {
+        App {
+            screen: Screen::Tools,
+            tool: 0,
+            action: 0,
+            field: 0,
+            values: Vec::new(),
+            output: Vec::new(),
+            ok: true,
+            scroll: 0,
+            quit: false,
+        }
+    }
+
+    fn cur_tool(&self) -> &'static Tool {
+        &registry::tools()[self.tool]
+    }
+
+    fn cur_action(&self) -> &'static Action {
+        &self.cur_tool().actions[self.action]
+    }
+
+    fn on_key(&mut self, key: KeyEvent) {
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+            self.quit = true;
+            return;
+        }
+        match self.screen {
+            Screen::Tools => self.on_list_key(key, registry::tools().len()),
+            Screen::Actions => self.on_list_key(key, self.cur_tool().actions.len()),
+            Screen::Form => self.on_form_key(key),
+            Screen::Output => self.on_output_key(key),
+        }
+    }
+
+    fn on_list_key(&mut self, key: KeyEvent, len: usize) {
+        let on_tools = self.screen == Screen::Tools;
+        let sel = if on_tools { &mut self.tool } else { &mut self.action };
+        match key.code {
+            KeyCode::Char('q') => self.quit = true,
+            KeyCode::Down | KeyCode::Char('j') => *sel = (*sel + 1) % len,
+            KeyCode::Up | KeyCode::Char('k') => *sel = (*sel + len - 1) % len,
+            KeyCode::Home | KeyCode::Char('g') => *sel = 0,
+            KeyCode::End | KeyCode::Char('G') => *sel = len - 1,
+            KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') if on_tools => {
+                self.action = 0;
+                self.screen = Screen::Actions;
+            }
+            KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') => {
+                self.field = 0;
+                self.values = self.cur_action().fields.iter().map(|f| f.default.to_string()).collect();
+                self.screen = Screen::Form;
+            }
+            KeyCode::Esc | KeyCode::Left | KeyCode::Char('h') if !on_tools => self.screen = Screen::Tools,
+            _ => {}
+        }
+    }
+
+    fn on_form_key(&mut self, key: KeyEvent) {
+        let fields = self.cur_action().fields;
+        let len = fields.len();
+        let toggle = fields[self.field].kind == Kind::Toggle;
+        let value = &mut self.values[self.field];
+        match key.code {
+            KeyCode::Esc => self.screen = Screen::Actions,
+            KeyCode::Down | KeyCode::Tab => self.field = (self.field + 1) % len,
+            KeyCode::Up | KeyCode::BackTab => self.field = (self.field + len - 1) % len,
+            KeyCode::Enter => {
+                let res = (self.cur_action().run)(&self.values);
+                self.output = res.text.lines().map(str::to_string).collect();
+                self.ok = res.ok;
+                self.scroll = 0;
+                self.screen = Screen::Output;
+            }
+            KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right if toggle => {
+                *value = (value != "true").to_string();
+            }
+            KeyCode::Char(c) if !toggle => value.push(c),
+            KeyCode::Backspace if !toggle => {
+                value.pop();
+            }
+            _ => {}
+        }
+    }
+
+    fn on_output_key(&mut self, key: KeyEvent) {
+        let last = self.output.len().saturating_sub(1);
+        match key.code {
+            KeyCode::Char('q') => self.quit = true,
+            KeyCode::Esc | KeyCode::Enter | KeyCode::Left | KeyCode::Char('h') => self.screen = Screen::Form,
+            KeyCode::Down | KeyCode::Char('j') => self.scroll = (self.scroll + 1).min(last),
+            KeyCode::Up | KeyCode::Char('k') => self.scroll = self.scroll.saturating_sub(1),
+            KeyCode::PageDown | KeyCode::Char(' ') => self.scroll = (self.scroll + 10).min(last),
+            KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(10),
+            KeyCode::Home | KeyCode::Char('g') => self.scroll = 0,
+            KeyCode::End | KeyCode::Char('G') => self.scroll = last,
+            _ => {}
+        }
+    }
+
+    fn hints(&self) -> &'static [(&'static str, &'static str)] {
+        match self.screen {
+            Screen::Tools => &[("↑/↓ j/k", "Move"), ("enter", "Open tool"), ("q", "Quit")],
+            Screen::Actions => &[("↑/↓ j/k", "Move"), ("enter", "Select"), ("esc", "Back"), ("q", "Quit")],
+            Screen::Form => &[
+                ("↑/↓ tab", "Next field"),
+                ("space", "Toggle"),
+                ("enter", "Run"),
+                ("esc", "Back"),
+                ("ctrl-c", "Quit"),
+            ],
+            Screen::Output => &[("↑/↓ j/k", "Scroll"), ("pgup/pgdn", "Page"), ("esc", "Back"), ("q", "Quit")],
+        }
+    }
+}
+
+fn draw(f: &mut Frame, app: &App) {
+    let [header, body, crumbs] =
+        Layout::vertical([Constraint::Length(5), Constraint::Min(3), Constraint::Length(1)]).areas(f.area());
+    draw_header(f, app, header);
+    match app.screen {
+        Screen::Tools => draw_tools(f, app, body),
+        Screen::Actions => draw_actions(f, app, body),
+        Screen::Form => draw_form(f, app, body),
+        Screen::Output => draw_output(f, app, body),
+    }
+    draw_crumbs(f, app, crumbs);
+}
+
+fn draw_header(f: &mut Frame, app: &App, area: Rect) {
+    let logo_w = if area.width >= 100 { LOGO[0].chars().count() as u16 + 1 } else { 0 };
+    let [info, hints, logo] =
+        Layout::horizontal([Constraint::Length(40), Constraint::Min(10), Constraint::Length(logo_w)]).areas(area);
+
+    // Keep the tail of a long path: it is the part that tells folders apart.
+    let mut cwd = std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
+    let room = info.width.saturating_sub(12) as usize;
+    let len = cwd.chars().count();
+    if len > room {
+        cwd = format!("…{}", cwd.chars().skip(len + 1 - room).collect::<String>());
+    }
+    let kv = |k: &'static str, v: String| {
+        Line::from(vec![
+            Span::styled(format!(" {k:<9}"), Style::new().fg(ORANGE)),
+            Span::styled(v, Style::new().add_modifier(Modifier::BOLD)),
+        ])
+    };
+    f.render_widget(
+        Paragraph::new(vec![
+            kv("Version:", env!("CARGO_PKG_VERSION").to_string()),
+            kv("Tools:", registry::tools().len().to_string()),
+            kv("Dir:", cwd),
+        ]),
+        info,
+    );
+
+    let lines: Vec<Line> = app
+        .hints()
+        .iter()
+        .map(|(k, d)| {
+            Line::from(vec![
+                Span::styled(format!("{:<12}", format!("<{k}>")), Style::new().fg(BLUE).add_modifier(Modifier::BOLD)),
+                Span::styled(*d, Style::new().fg(DIM)),
+            ])
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines), hints);
+
+    if logo_w > 0 {
+        let lines: Vec<Line> = LOGO.iter().map(|l| Line::styled(*l, Style::new().fg(ORANGE))).collect();
+        f.render_widget(Paragraph::new(lines), logo);
+    }
+}
+
+/// Bordered panel with a centered k9s-like title: ` name[count] `.
+fn panel(name: &str, count: Option<usize>, color: Color) -> Block<'static> {
+    let mut title = vec![
+        Span::raw(" "),
+        Span::styled(name.to_string(), Style::new().fg(color).add_modifier(Modifier::BOLD)),
+    ];
+    if let Some(n) = count {
+        title.push(Span::styled("[", Style::new().fg(AQUA)));
+        title.push(Span::styled(n.to_string(), Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD)));
+        title.push(Span::styled("]", Style::new().fg(AQUA)));
+    }
+    title.push(Span::raw(" "));
+    Block::bordered()
+        .border_style(Style::new().fg(BLUE))
+        .title(Line::from(title))
+        .title_alignment(Alignment::Center)
+}
+
+fn draw_table(f: &mut Frame, area: Rect, block: Block, head: &[&'static str], rows: Vec<Row>, widths: &[Constraint], sel: usize) {
+    let header = Row::new(head.iter().map(|h| Cell::from(*h)))
+        .style(Style::new().add_modifier(Modifier::BOLD));
+    let table = Table::new(rows, widths.iter().copied())
+        .header(header)
+        .block(block)
+        .style(Style::new().fg(AQUA))
+        .row_highlight_style(Style::new().bg(AQUA).fg(Color::Black).add_modifier(Modifier::BOLD));
+    let mut state = TableState::default().with_selected(Some(sel));
+    f.render_stateful_widget(table, area, &mut state);
+}
+
+fn draw_tools(f: &mut Frame, app: &App, area: Rect) {
+    let tools = registry::tools();
+    let rows = tools
+        .iter()
+        .map(|t| {
+            let actions: Vec<&str> = t.actions.iter().map(|a| a.name).collect();
+            Row::new([t.name.to_string(), actions.join(", "), t.desc.to_string()])
+        })
+        .collect();
+    draw_table(
+        f,
+        area,
+        panel("tools", Some(tools.len()), AQUA),
+        &["NAME", "ACTIONS", "DESCRIPTION"],
+        rows,
+        &[Constraint::Length(16), Constraint::Length(20), Constraint::Min(10)],
+        app.tool,
+    );
+}
+
+fn draw_actions(f: &mut Frame, app: &App, area: Rect) {
+    let tool = app.cur_tool();
+    let rows = tool.actions.iter().map(|a| Row::new([a.name, a.desc])).collect();
+    draw_table(
+        f,
+        area,
+        panel(tool.name, Some(tool.actions.len()), AQUA),
+        &["ACTION", "DESCRIPTION"],
+        rows,
+        &[Constraint::Length(16), Constraint::Min(10)],
+        app.action,
+    );
+}
+
+fn draw_form(f: &mut Frame, app: &App, area: Rect) {
+    let action = app.cur_action();
+    let mut lines = vec![Line::raw("")];
+    for (i, field) in action.fields.iter().enumerate() {
+        let selected = i == app.field;
+        let label_style = if selected {
+            Style::new().fg(ORANGE).add_modifier(Modifier::BOLD)
+        } else {
+            Style::new().fg(AQUA)
+        };
+        let mut spans = vec![
+            Span::styled(if selected { " > " } else { "   " }, label_style),
+            Span::styled(format!("{:<12}", field.label), label_style),
+        ];
+        match field.kind {
+            Kind::Toggle => {
+                let on = app.values[i] == "true";
+                spans.push(Span::raw(if on { "[x] on" } else { "[ ] off" }));
+            }
+            Kind::Text => {
+                spans.push(Span::raw(app.values[i].clone()));
+                if selected {
+                    spans.push(Span::styled(" ", Style::new().bg(Color::White)));
+                }
+            }
+        }
+        lines.push(Line::from(spans));
+    }
+    lines.push(Line::raw(""));
+    lines.push(Line::styled(format!("   {}", action.fields[app.field].help), Style::new().fg(DIM)));
+    let title = format!("{} {}", app.cur_tool().name, action.name);
+    f.render_widget(Paragraph::new(lines).block(panel(&title, None, AQUA)), area);
+}
+
+fn draw_output(f: &mut Frame, app: &App, area: Rect) {
+    let (name, color) = if app.ok { ("output", Color::Green) } else { ("failed", Color::Red) };
+    let lines: Vec<Line> = app.output.iter().skip(app.scroll).map(|l| Line::raw(format!(" {l}"))).collect();
+    // Wrap so long paths stay readable in a narrow terminal.
+    let text = Paragraph::new(lines).wrap(Wrap { trim: false });
+    f.render_widget(text.block(panel(name, Some(app.output.len()), color)), area);
+}
+
+fn draw_crumbs(f: &mut Frame, app: &App, area: Rect) {
+    let mut names = vec!["tools"];
+    if app.screen != Screen::Tools {
+        names.push(app.cur_tool().name);
+    }
+    if matches!(app.screen, Screen::Form | Screen::Output) {
+        names.push(app.cur_action().name);
+    }
+    if app.screen == Screen::Output {
+        names.push("output");
+    }
+    let last = names.len() - 1;
+    let mut spans = Vec::new();
+    for (i, n) in names.iter().enumerate() {
+        let bg = if i == last { ORANGE } else { AQUA };
+        spans.push(Span::styled(format!(" <{n}> "), Style::new().bg(bg).fg(Color::Black)));
+        spans.push(Span::raw(" "));
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    fn press(app: &mut App, code: KeyCode) {
+        app.on_key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    fn screen_text(app: &App) -> String {
+        let mut term = Terminal::new(TestBackend::new(110, 20)).unwrap();
+        term.draw(|f| draw(f, app)).unwrap();
+        let buf = term.backend().buffer();
+        let mut s = String::new();
+        for y in 0..buf.area.height {
+            for x in 0..buf.area.width {
+                s.push_str(buf[(x, y)].symbol());
+            }
+            s.push('\n');
+        }
+        s
+    }
+
+    #[test]
+    fn lists_tools_on_start() {
+        let app = App::new();
+        let text = screen_text(&app);
+        assert!(text.contains("tools[1]"));
+        assert!(text.contains("zipsort"));
+    }
+
+    #[test]
+    fn walks_from_tool_to_output_and_back() {
+        let mut app = App::new();
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.screen, Screen::Actions);
+        press(&mut app, KeyCode::Char('j')); // count -> pack
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.screen, Screen::Form);
+        assert_eq!(app.cur_action().name, "pack");
+        assert_eq!(app.values[4], "true", "pack must default to dry run");
+
+        // Replace the input path with one that does not exist.
+        press(&mut app, KeyCode::Backspace);
+        for c in "/no/such/dir".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        assert_eq!(app.values[0], "/no/such/dir");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.screen, Screen::Output);
+        assert!(!app.ok);
+        let text = screen_text(&app);
+        assert!(text.contains("Error: not found: /no/such/dir"));
+
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.screen, Screen::Tools);
+        press(&mut app, KeyCode::Char('q'));
+        assert!(app.quit);
+    }
+
+    #[test]
+    fn typing_q_in_a_form_does_not_quit() {
+        let mut app = App::new();
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('q'));
+        assert!(!app.quit);
+        assert_eq!(app.values[0], ".q");
+    }
+
+    #[test]
+    fn space_toggles_dry_run() {
+        let mut app = App::new();
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Up); // wraps to the last field: Dry run
+        press(&mut app, KeyCode::Char(' '));
+        assert_eq!(app.values[4], "false");
+    }
+}

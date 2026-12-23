@@ -29,18 +29,18 @@ jobs:
         if: contains(matrix.target, 'musl')
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - name: Build
-        run: cargo build --release --locked -p zipsort --target ${{ matrix.target }}
+        run: cargo build --release --locked -p sec-tools --target ${{ matrix.target }}
       - name: Package (unix)
         if: runner.os != 'Windows'
         run: |
-          cp target/${{ matrix.target }}/release/zipsort .
-          tar -czf zipsort-${{ matrix.target }}.tar.gz zipsort
+          cp target/${{ matrix.target }}/release/sec-tools .
+          tar -czf sec-tools-${{ matrix.target }}.tar.gz sec-tools
       - name: Package (windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -Path target/${{ matrix.target }}/release/zipsort.exe -DestinationPath zipsort-${{ matrix.target }}.zip
+        run: Compress-Archive -Path target/${{ matrix.target }}/release/sec-tools.exe -DestinationPath sec-tools-${{ matrix.target }}.zip
       - uses: softprops/action-gh-release@v2
         with:
           files: |
-            zipsort-${{ matrix.target }}.tar.gz
-            zipsort-${{ matrix.target }}.zip
+            sec-tools-${{ matrix.target }}.tar.gz
+            sec-tools-${{ matrix.target }}.zip

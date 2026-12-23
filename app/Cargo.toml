@@ -1,0 +1,17 @@
+[package]
+name = "sec-tools"
+version = "0.1.0"
+edition = "2021"
+description = "Terminal launcher for the sec-tools collection"
+license = "MIT"
+repository = "https://github.com/qswajual-wq/sec-tools"
+
+[[bin]]
+name = "sec-tools"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+ratatui = "0.30"
+zipsort = { path = "../tools/zipsort" }

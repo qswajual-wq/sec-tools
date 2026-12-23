@@ -1,50 +1,25 @@
+//! Count images inside zip files and pack the zips into folders
+//! so that no folder holds more than N images in total.
+//!
+//! Results are written to `out` and per-file warnings to `err`, so the same
+//! code serves the command line and the terminal UI.
+
 use anyhow::{bail, Context, Result};
-use clap::{Args, Parser, Subcommand};
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-/// Count images inside zip files and pack the zips into folders
-/// so that no folder holds more than N images in total.
-#[derive(Parser)]
-#[command(name = "zipsort", version, about)]
-struct Cli {
-    #[command(subcommand)]
-    cmd: Cmd,
-}
-
-#[derive(Subcommand)]
-enum Cmd {
-    /// Print the number of images inside each zip file
-    Count(CountArgs),
-    /// Move zip files into batch folders, each holding at most --max images
-    Pack(PackArgs),
-}
-
-#[derive(Args)]
-struct CountArgs {
+pub struct PackOpts {
     /// Zip files or directories containing zip files
-    #[arg(required = true)]
-    inputs: Vec<PathBuf>,
-}
-
-#[derive(Args)]
-struct PackArgs {
-    /// Zip files or directories containing zip files
-    #[arg(required = true)]
-    inputs: Vec<PathBuf>,
+    pub inputs: Vec<PathBuf>,
     /// Destination directory; batch folders are created inside it
-    #[arg(short, long)]
-    out: PathBuf,
+    pub out: PathBuf,
     /// Maximum total images allowed per folder
-    #[arg(short, long, default_value_t = 300)]
-    max: usize,
+    pub max: usize,
     /// Prefix for generated folder names (batch_001, batch_002, ...)
-    #[arg(long, default_value = "batch")]
-    prefix: String,
+    pub prefix: String,
     /// Only print the plan, do not move anything
-    #[arg(long)]
-    dry_run: bool,
+    pub dry_run: bool,
 }
 
 const IMAGE_EXTS: &[&str] = &[
@@ -57,25 +32,24 @@ struct ZipInfo {
     images: usize,
 }
 
-fn main() -> Result<()> {
-    let cli = Cli::parse();
-    match cli.cmd {
-        Cmd::Count(a) => cmd_count(a),
-        Cmd::Pack(a) => cmd_pack(a),
-    }
-}
-
-fn cmd_count(a: CountArgs) -> Result<()> {
-    let zips = collect_zips(&a.inputs)?;
+/// Print the number of images inside each zip file.
+pub fn run_count(inputs: &[PathBuf], out: &mut dyn Write, err: &mut dyn Write) -> Result<()> {
+    let zips = collect_zips(inputs)?;
     if zips.is_empty() {
         bail!("no .zip files found");
     }
-    let infos = scan_all(&zips);
-    print_table(&infos);
+    let infos = scan_all(&zips, err)?;
+    writeln!(out, "{:>7}  ZIP", "IMAGES")?;
+    for z in &infos {
+        writeln!(out, "{:>7}  {}", z.images, z.path.display())?;
+    }
+    let total: usize = infos.iter().map(|z| z.images).sum();
+    writeln!(out, "{:>7}  total ({} zips)", total, infos.len())?;
     Ok(())
 }
 
-fn cmd_pack(a: PackArgs) -> Result<()> {
+/// Move zip files into batch folders, each holding at most `max` images.
+pub fn run_pack(a: &PackOpts, out: &mut dyn Write, err: &mut dyn Write) -> Result<()> {
     if a.max == 0 {
         bail!("--max must be greater than 0");
     }
@@ -83,16 +57,16 @@ fn cmd_pack(a: PackArgs) -> Result<()> {
     if zips.is_empty() {
         bail!("no .zip files found");
     }
-    let infos = scan_all(&zips);
+    let infos = scan_all(&zips, err)?;
     let bins = pack(&infos, a.max);
 
     for (i, b) in bins.iter().enumerate() {
         let name = format!("{}_{:03}", a.prefix, i + 1);
         let dir = a.out.join(&name);
         let over = if b.total > a.max { "  (!) exceeds max, single zip too large" } else { "" };
-        println!("{}  [{} images, {} zips]{}", dir.display(), b.total, b.items.len(), over);
+        writeln!(out, "{}  [{} images, {} zips]{}", dir.display(), b.total, b.items.len(), over)?;
         for z in &b.items {
-            println!("    {:>5}  {}", z.images, z.path.display());
+            writeln!(out, "    {:>5}  {}", z.images, z.path.display())?;
         }
         if !a.dry_run {
             fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
@@ -108,15 +82,16 @@ fn cmd_pack(a: PackArgs) -> Result<()> {
     }
 
     let total: usize = infos.iter().map(|z| z.images).sum();
-    println!();
-    println!(
+    writeln!(out)?;
+    writeln!(
+        out,
         "{} zips, {} images -> {} folders (max {} images each){}",
         infos.len(),
         total,
         bins.len(),
         a.max,
         if a.dry_run { "  [dry run, nothing moved]" } else { "" }
-    );
+    )?;
     Ok(())
 }
 
@@ -142,15 +117,15 @@ fn collect_zips(inputs: &[PathBuf]) -> Result<Vec<PathBuf>> {
     Ok(out)
 }
 
-fn scan_all(zips: &[PathBuf]) -> Vec<ZipInfo> {
+fn scan_all(zips: &[PathBuf], err: &mut dyn Write) -> Result<Vec<ZipInfo>> {
     let mut infos = Vec::with_capacity(zips.len());
     for z in zips {
         match count_images(z) {
             Ok(n) => infos.push(ZipInfo { path: z.clone(), images: n }),
-            Err(e) => eprintln!("skip {}: {:#}", z.display(), e),
+            Err(e) => writeln!(err, "skip {}: {:#}", z.display(), e)?,
         }
     }
-    infos
+    Ok(infos)
 }
 
 /// Count image entries by reading only the zip central directory.
@@ -175,15 +150,6 @@ fn count_images(path: &Path) -> Result<usize> {
         }
     }
     Ok(n)
-}
-
-fn print_table(infos: &[ZipInfo]) {
-    println!("{:>7}  ZIP", "IMAGES");
-    for z in infos {
-        println!("{:>7}  {}", z.images, z.path.display());
-    }
-    let total: usize = infos.iter().map(|z| z.images).sum();
-    println!("{:>7}  total ({} zips)", total, infos.len());
 }
 
 fn is_image_name(name: &str) -> bool {

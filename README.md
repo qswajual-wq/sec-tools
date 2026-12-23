@@ -1,26 +1,45 @@
 # sec-tools
 
-Bộ công cụ CLI viết bằng Rust. Mỗi tool nằm trong `tools/<tên>`.
+Bộ công cụ CLI viết bằng Rust, gói trong một lệnh duy nhất: `sec-tools`.
 
-## zipsort
+## Sử dụng
+
+Gõ `sec-tools` (không tham số) để mở giao diện terminal kiểu k9s: chọn tool,
+chọn hành động, điền tham số rồi nhấn Enter để chạy.
+
+| Phím | Tác dụng |
+|---|---|
+| `↑` `↓` / `j` `k` | Di chuyển |
+| `Enter` | Chọn / chạy |
+| `Tab` | Sang ô nhập kế tiếp (trong form) |
+| `Space` | Bật/tắt ô dạng công tắc (trong form) |
+| `Esc` | Quay lại |
+| `q` / `Ctrl-C` | Thoát (trong form chỉ `Ctrl-C`, vì `q` là ký tự nhập) |
+
+Mỗi tool cũng gọi trực tiếp được, tiện cho script: `sec-tools <tool> ...`.
+
+## Tool: zipsort
 
 Đếm số ảnh trong từng file zip và chia các zip vào các folder sao cho
 tổng ảnh mỗi folder không vượt quá giới hạn (mặc định 300).
 
 ```sh
 # Đếm ảnh trong từng zip (nhận file hoặc thư mục chứa zip)
-zipsort count ./zips
-zipsort count a.zip b.zip
+sec-tools zipsort count ./zips
+sec-tools zipsort count a.zip b.zip
 
 # Xem kế hoạch chia folder, chưa di chuyển gì
-zipsort pack ./zips --out ./sorted --dry-run
+sec-tools zipsort pack ./zips --out ./sorted --dry-run
 
 # Di chuyển thật, tối đa 300 ảnh mỗi folder
-zipsort pack ./zips --out ./sorted
+sec-tools zipsort pack ./zips --out ./sorted
 
 # Đổi giới hạn và tên folder
-zipsort pack ./zips --out ./sorted --max 500 --prefix lot
+sec-tools zipsort pack ./zips --out ./sorted --max 500 --prefix lot
 ```
+
+Trong giao diện terminal, `pack` mặc định bật "Dry run"; tắt nó đi (Space)
+thì file zip mới bị di chuyển thật.
 
 Kết quả: `sorted/batch_001`, `sorted/batch_002`, ... Mỗi folder chứa các zip
 với tổng ảnh ≤ `--max`. Zip nào một mình đã vượt `--max` sẽ được đặt riêng
@@ -40,17 +59,19 @@ Tải binary dựng sẵn từ GitHub Releases:
 curl -fsSL https://raw.githubusercontent.com/qswajual-wq/sec-tools/main/scripts/install.sh | sh
 ```
 
-Binary được đặt vào `~/.local/bin/zipsort`. Đổi chỗ bằng `BIN_DIR=/usr/local/bin`,
-chọn phiên bản bằng `VERSION=v0.1.0`. Windows: tải file `zipsort-x86_64-pc-windows-msvc.zip`
+Binary được đặt vào `~/.local/bin/sec-tools`. Đổi chỗ bằng `BIN_DIR=/usr/local/bin`,
+chọn phiên bản bằng `VERSION=v0.1.0`. Windows: tải file `sec-tools-x86_64-pc-windows-msvc.zip`
 trong trang Releases.
 
 ### Cách 2: có Rust trên máy
 
 ```sh
-cargo install --git https://github.com/qswajual-wq/sec-tools.git zipsort
+cargo install --git https://github.com/qswajual-wq/sec-tools.git sec-tools
 ```
 
-Binary nằm ở `~/.cargo/bin/zipsort`.
+Binary nằm ở `~/.cargo/bin/sec-tools`.
+
+Gỡ cài đặt: `rm ~/.local/bin/sec-tools` (cách 1) hoặc `cargo uninstall sec-tools` (cách 2).
 
 ## Phát hành phiên bản mới
 
@@ -65,7 +86,14 @@ git push origin v0.1.0
 ## Phát triển
 
 ```sh
-cargo build --release -p zipsort
+cargo build --release -p sec-tools
 cargo test --workspace
 cargo clippy --workspace -- -D warnings
 ```
+
+### Thêm tool mới
+
+1. Tạo crate thư viện trong `tools/<tên>`, ghi kết quả ra `Write` thay vì `println!`.
+2. Khai báo nó trong [app/src/registry.rs](app/src/registry.rs) (tên, mô tả, các ô nhập):
+   giao diện terminal tự sinh menu và form từ đó.
+3. Thêm lệnh con tương ứng trong [app/src/main.rs](app/src/main.rs) nếu muốn gọi trực tiếp.
