@@ -1,0 +1,16 @@
+[package]
+name = "zipsort"
+version = "0.1.0"
+edition = "2021"
+description = "Count images inside zip files and pack the zips into folders with an image cap per folder"
+license = "MIT"
+repository = "https://github.com/qswajual-wq/sec-tools"
+
+[[bin]]
+name = "zipsort"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+zip = { version = "9", default-features = false }
