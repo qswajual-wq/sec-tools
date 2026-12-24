@@ -267,7 +267,7 @@ impl App {
             }
             KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') => {
                 self.field = 0;
-                self.values = self.cur_action().fields.iter().map(|f| f.default.to_string()).collect();
+                self.values = self.cur_action().fields.iter().map(|f| f.start()).collect();
                 if self.values.is_empty() {
                     // Nothing to fill in: run right away.
                     self.run_action();
@@ -359,7 +359,7 @@ impl App {
         let Some(tool) = tools.iter().position(|t| t.name == "auth") else { return };
         let Some(action) = tools[tool].actions.iter().position(|a| a.name == "login") else { return };
         (self.tool, self.action, self.field) = (tool, action, 0);
-        self.values = self.cur_action().fields.iter().map(|f| f.default.to_string()).collect();
+        self.values = self.cur_action().fields.iter().map(|f| f.start()).collect();
         self.output = vec![
             format!("Error: {reason}"),
             String::new(),
@@ -375,15 +375,22 @@ impl App {
         if self.update_popup || self.screen != Screen::Form {
             return;
         }
-        if self.cur_action().fields[self.field].kind != Kind::Toggle {
-            self.values[self.field].extend(text.chars().filter(|c| !c.is_control()));
+        let kind = self.cur_action().fields[self.field].kind;
+        let value = &mut self.values[self.field];
+        match kind {
+            Kind::Toggle => return,
+            // A hidden value cannot be edited in place: the paste is the new value.
+            Kind::Secret => value.clear(),
+            Kind::Text => {}
         }
+        value.extend(text.chars().filter(|c| !c.is_control()));
     }
 
     fn on_form_key(&mut self, key: KeyEvent) {
         let fields = self.cur_action().fields;
         let len = fields.len();
         let toggle = fields[self.field].kind == Kind::Toggle;
+        let secret = fields[self.field].kind == Kind::Secret;
         let value = &mut self.values[self.field];
         match key.code {
             KeyCode::Esc => self.screen = Screen::Actions,
@@ -394,6 +401,8 @@ impl App {
                 *value = (value != "true").to_string();
             }
             KeyCode::Char(c) if !toggle => value.push(c),
+            // What is hidden cannot be corrected letter by letter.
+            KeyCode::Backspace if secret => value.clear(),
             KeyCode::Backspace if !toggle => {
                 value.pop();
             }
@@ -698,6 +707,14 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
 
+    /// Keep the tests away from what is saved on this machine (login, cookie).
+    fn own_config_dir() -> std::path::PathBuf {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        let dir = std::env::temp_dir().join(format!("sec-tools-tui-{}", std::process::id()));
+        ONCE.call_once(|| std::env::set_var("SEC_TOOLS_CONFIG_DIR", &dir));
+        dir
+    }
+
     fn press(app: &mut App, code: KeyCode) {
         app.on_key(KeyEvent::new(code, KeyModifiers::NONE));
     }
@@ -729,6 +746,7 @@ mod tests {
 
     #[test]
     fn walks_from_tool_to_output_and_back() {
+        own_config_dir();
         let mut app = App::new();
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.screen, Screen::Actions);
@@ -736,14 +754,19 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.screen, Screen::Form);
         assert_eq!(app.cur_action().name, "pack");
-        assert_eq!(app.values[4], "false", "pack copies files unless dry run is switched on");
+        assert_eq!(app.cur_action().fields[0].label, "Access cookie", "the cookie comes first");
+        assert_eq!(app.values[5], "false", "pack copies files unless dry run is switched on");
+        assert_eq!(app.values[7], "65", "an hour and five minutes between two batches");
 
+        // No upload here, whatever another test has saved meanwhile.
+        app.values[0].clear();
         // Replace the input path with one that does not exist.
+        press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Backspace);
         for c in "/no/such/dir".chars() {
             press(&mut app, KeyCode::Char(c));
         }
-        assert_eq!(app.values[0], "/no/such/dir");
+        assert_eq!(app.values[1], "/no/such/dir");
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.screen, Screen::Output);
         wait_done(&mut app);
@@ -793,6 +816,7 @@ mod tests {
 
     /// Open the form of `zipsort pack`.
     fn pack_form() -> App {
+        own_config_dir();
         let mut app = App::new();
         press(&mut app, KeyCode::Enter);
         press(&mut app, KeyCode::Down);
@@ -812,8 +836,9 @@ mod tests {
         std::fs::write(root.join("in/a.zip"), empty_zip).unwrap();
 
         let mut app = pack_form();
-        app.values[0] = root.join("in").display().to_string();
-        app.values[1] = root.join("out").display().to_string();
+        app.values[0].clear();
+        app.values[1] = root.join("in").display().to_string();
+        app.values[2] = root.join("out").display().to_string();
         press(&mut app, KeyCode::Enter);
         wait_done(&mut app);
         assert!(app.ok, "{:?}", app.output);
@@ -826,8 +851,8 @@ mod tests {
     fn a_bad_cookie_is_refused_before_anything_is_copied() {
         let root = std::env::temp_dir().join(format!("sec-tools-badcookie-{}", std::process::id()));
         let mut app = pack_form();
-        app.values[1] = root.join("out").display().to_string();
-        app.values[5] = "not-a-cookie".to_string();
+        app.values[0] = "not-a-cookie".to_string();
+        app.values[2] = root.join("out").display().to_string();
         press(&mut app, KeyCode::Enter);
         wait_done(&mut app);
         assert!(!app.ok);
@@ -836,27 +861,73 @@ mod tests {
     }
 
     #[test]
+    fn a_wait_that_is_not_a_number_is_refused() {
+        let mut app = pack_form();
+        app.values[0] = "eyJhbGci.eyJzdWIi.c2lnbmF0dXJl".to_string();
+        app.values[7] = "an hour".to_string();
+        press(&mut app, KeyCode::Enter);
+        wait_done(&mut app);
+        assert!(!app.ok);
+        assert!(app.output.iter().any(|l| l.contains("Wait must be a whole number of minutes")), "{:?}", app.output);
+    }
+
+    #[test]
     fn the_cookie_is_pasted_in_one_piece_and_never_shown() {
         let mut app = pack_form();
-        for _ in 0..5 {
-            press(&mut app, KeyCode::Down);
-        }
-        assert_eq!(app.cur_action().fields[app.field].label, "Access cookie");
+        assert_eq!((app.field, app.cur_action().fields[0].label), (0, "Access cookie"));
+        app.values[0] = "an-old-one".to_string();
         app.on_paste("eyJhbGci.eyJzdWIi.c2lnbmF0dXJl\n");
-        assert_eq!(app.values[5], "eyJhbGci.eyJzdWIi.c2lnbmF0dXJl", "the line break of a paste is dropped");
+        assert_eq!(app.values[0], "eyJhbGci.eyJzdWIi.c2lnbmF0dXJl", "a paste replaces what was there, without its line break");
         assert_eq!(app.screen, Screen::Form, "a paste never starts the action");
         let text = screen_text(&app);
         assert!(text.contains("Access cookie"));
         assert!(text.contains("(30 characters)"), "{text}");
         assert!(!text.contains("eyJ"), "the value itself stays off the screen");
 
-        // On a toggle or outside a form a paste does nothing.
-        press(&mut app, KeyCode::Up);
+        press(&mut app, KeyCode::Backspace);
+        assert_eq!(app.values[0], "", "one Backspace clears what cannot be seen");
+
+        // In a plain field a paste adds to the text; on a toggle or outside a form it does nothing.
+        press(&mut app, KeyCode::Down);
+        app.on_paste("/zips");
+        assert_eq!(app.values[1], "./zips");
+        for _ in 0..4 {
+            press(&mut app, KeyCode::Down);
+        }
         app.on_paste("true");
-        assert_eq!(app.values[4], "false");
+        assert_eq!(app.values[5], "false");
         press(&mut app, KeyCode::Esc);
         app.on_paste("x");
         assert_eq!(app.screen, Screen::Actions);
+    }
+
+    #[test]
+    fn a_saved_cookie_is_filled_in_until_it_is_forgotten() {
+        let dir = own_config_dir();
+        // Claims: {"type":"access","exp":4102444800}, far in the future.
+        let cookie = "eyJhbGciOiJIUzI1NiJ9.eyJ0eXBlIjoiYWNjZXNzIiwiZXhwIjo0MTAyNDQ0ODAwfQ.c2ln";
+        ichigo::UploadOpts::new(cookie, "vi", Duration::ZERO).unwrap().save().unwrap();
+        assert!(dir.join("ichigo-cookie").exists());
+
+        let app = pack_form();
+        assert_eq!(app.values[0], cookie, "filled in from the last run");
+        let text = screen_text(&app);
+        assert!(text.contains(&format!("({} characters)", cookie.len())) && !text.contains("eyJ"), "{text}");
+
+        // ichigo > forget removes it; the form is empty again.
+        let mut app = App::new();
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Down);
+        assert_eq!(app.cur_tool().name, "ichigo");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!((app.cur_action().name, app.values[0].as_str()), ("upload", cookie));
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::End);
+        assert_eq!(app.cur_action().name, "forget");
+        press(&mut app, KeyCode::Enter);
+        assert!(screen_text(&app).contains("The saved access cookie is removed."));
+        assert_eq!(pack_form().values[0], "");
     }
 
     /// Pump the live action until `want` shows up in its output.
@@ -974,8 +1045,7 @@ mod tests {
 
     #[test]
     fn an_action_without_fields_runs_at_once_and_goes_back_to_the_list() {
-        let dir = std::env::temp_dir().join(format!("sec-tools-tui-{}", std::process::id()));
-        std::env::set_var("SEC_TOOLS_CONFIG_DIR", &dir);
+        own_config_dir();
         let mut app = App::new();
         press(&mut app, KeyCode::Down); // zipsort -> auth
         press(&mut app, KeyCode::Enter);
@@ -991,10 +1061,10 @@ mod tests {
     #[test]
     fn space_toggles_dry_run() {
         let mut app = pack_form();
-        for _ in 0..4 {
+        for _ in 0..5 {
             press(&mut app, KeyCode::Down);
         }
         press(&mut app, KeyCode::Char(' '));
-        assert_eq!(app.values[4], "true");
+        assert_eq!(app.values[5], "true");
     }
 }

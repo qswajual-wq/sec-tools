@@ -1,6 +1,6 @@
 [package]
 name = "sec-tools"
-version = "0.1.9"
+version = "0.1.10"
 edition = "2021"
 description = "Terminal launcher for the sec-tools collection"
 license = "MIT"

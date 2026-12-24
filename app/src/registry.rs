@@ -40,6 +40,15 @@ pub struct Field {
     pub help: &'static str,
     pub kind: Kind,
     pub default: &'static str,
+    /// A value kept from an earlier run; it goes before `default`.
+    pub saved: Option<fn() -> Option<String>>,
+}
+
+impl Field {
+    /// What the field holds when its form opens.
+    pub fn start(&self) -> String {
+        self.saved.and_then(|saved| saved()).unwrap_or_else(|| self.default.to_string())
+    }
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -64,39 +73,75 @@ static TOOLS: &[Tool] = &[ZIPSORT, AUTH, ICHIGO, DLWATCH];
 const ICHIGO: Tool = Tool {
     name: "ichigo",
     desc: "Upload zips to ichigo.moe for translation, one at a time",
-    actions: &[Action {
-        name: "upload",
-        desc: "Upload the zips of a folder (and of its batch folders); stops when you leave",
-        fields: &[
-            Field {
-                label: "Input",
-                help: "A zip, a batch folder, or the folder holding the batch folders. Uploaded zips are skipped",
-                kind: Kind::Text,
-                default: "./sorted",
-            },
-            COOKIE,
-            LANG,
-        ],
-        run: Run::Live(|v, out, stop| {
-            let opts = ichigo::UploadOpts::new(&v[1], &v[2])?;
-            let zips = ichigo::collect(&[path(&v[0], "Input")?])?;
-            ichigo::run_upload(&zips, &opts, out, stop)
-        }),
-    }],
+    actions: &[
+        Action {
+            name: "upload",
+            desc: "Upload the zips of a folder (and of its batch folders); stops when you leave",
+            fields: &[
+                COOKIE,
+                Field {
+                    label: "Input",
+                    help: "A zip, a batch folder, or the folder holding the batch folders. Uploaded zips are skipped",
+                    kind: Kind::Text,
+                    default: "./sorted",
+                    saved: None,
+                },
+                LANG,
+                WAIT,
+            ],
+            run: Run::Live(|v, out, stop| {
+                let opts = upload_opts(&v[0], &v[2], &v[3], out)?;
+                let zips = ichigo::collect(&[path(&v[1], "Input")?])?;
+                ichigo::run_upload(&zips, &opts, out, stop)
+            }),
+        },
+        Action {
+            name: "forget",
+            desc: "Remove the saved access cookie from this machine",
+            fields: &[],
+            run: Run::Once(|_| {
+                capture(|out, _| {
+                    ichigo::forget_cookie()?;
+                    writeln!(out, "The saved access cookie is removed.")?;
+                    Ok(())
+                })
+            }),
+        },
+    ],
 };
 
 const COOKIE: Field = Field {
     label: "Access cookie",
-    help: "Paste the access_cookie value of your ichigo.moe login. Hidden, used for this run only",
+    help: "access_cookie of your ichigo.moe login. Paste replaces it, Backspace clears it. Kept until it expires",
     kind: Kind::Secret,
     default: "",
+    saved: Some(ichigo::saved_cookie),
 };
+
+const WAIT: Field = Field {
+    label: "Wait (min)",
+    help: "Minutes to pause after the zips of one batch folder before uploading the next batch. 0: no pause",
+    kind: Kind::Text,
+    default: "65",
+    saved: None,
+};
+
+/// Check what was typed for an upload, and keep the cookie for next time.
+fn upload_opts(cookie: &str, lang: &str, wait: &str, out: &mut dyn Write) -> Result<ichigo::UploadOpts> {
+    let minutes: u64 = wait.trim().parse().context("Wait must be a whole number of minutes")?;
+    let opts = ichigo::UploadOpts::new(cookie, lang, Duration::from_secs(minutes.saturating_mul(60)))?;
+    if let Err(e) = opts.save() {
+        writeln!(out, "Warning: the access cookie could not be saved for next time ({e:#})")?;
+    }
+    Ok(opts)
+}
 
 const LANG: Field = Field {
     label: "Language",
     help: "Language the site translates into, as a code: vi, en, ...",
     kind: Kind::Text,
     default: ichigo::DEFAULT_LANG,
+    saved: None,
 };
 
 const DLWATCH: Tool = Tool {
@@ -111,18 +156,21 @@ const DLWATCH: Tool = Tool {
                 help: "Folder to watch; leave empty for the Downloads folder of this system",
                 kind: Kind::Text,
                 default: "",
+                saved: None,
             },
             Field {
                 label: "Move to",
                 help: "Where new zip/rar files go; leave empty for the current folder (Dir, top left)",
                 kind: Kind::Text,
                 default: "",
+                saved: None,
             },
             Field {
                 label: "Interval",
                 help: "Seconds between two looks at the folder",
                 kind: Kind::Text,
                 default: "2",
+                saved: None,
             },
         ],
         run: Run::Live(|v, out, stop| {
@@ -150,12 +198,14 @@ const AUTH: Tool = Tool {
                     help: "Web login page; leave empty for the default (adz-tool.vercel.app/login)",
                     kind: Kind::Text,
                     default: "",
+                    saved: None,
                 },
                 Field {
                     label: "Timeout",
                     help: "Seconds to wait for the browser login; this screen is frozen meanwhile",
                     kind: Kind::Text,
                     default: "120",
+                    saved: None,
                 },
             ],
             run: Run::Once(|v| {
@@ -203,49 +253,54 @@ const ZIPSORT: Tool = Tool {
             name: "pack",
             desc: "Copy zips into capped batch folders, then upload them to ichigo.moe",
             fields: &[
+                Field {
+                    help: "access_cookie of your ichigo.moe login, to upload after copying. Empty: copy only. Paste replaces it, Backspace clears it",
+                    ..COOKIE
+                },
                 INPUT,
                 Field {
                     label: "Output",
                     help: "Destination directory; batch folders are created inside it",
                     kind: Kind::Text,
                     default: "./sorted",
+                    saved: None,
                 },
                 Field {
                     label: "Max images",
                     help: "Maximum total images allowed per folder",
                     kind: Kind::Text,
                     default: "300",
+                    saved: None,
                 },
                 Field {
                     label: "Prefix",
                     help: "Folder names become <prefix>_001, <prefix>_002, ...",
                     kind: Kind::Text,
                     default: "batch",
+                    saved: None,
                 },
                 Field {
                     label: "Dry run",
                     help: "Off: copy the zip files (originals stay). On: only show the plan",
                     kind: Kind::Toggle,
                     default: "false",
-                },
-                Field {
-                    help: "Paste the access_cookie value of your ichigo.moe login to upload after copying. Empty: copy only",
-                    ..COOKIE
+                    saved: None,
                 },
                 LANG,
+                WAIT,
             ],
             run: Run::Live(|v, out, stop| {
                 let opts = zipsort::PackOpts {
-                    inputs: vec![path(&v[0], "Input")?],
-                    out: path(&v[1], "Output")?,
-                    max: v[2].trim().parse().context("Max images must be a whole number")?,
-                    prefix: v[3].trim().to_string(),
-                    dry_run: v[4] == "true",
+                    inputs: vec![path(&v[1], "Input")?],
+                    out: path(&v[2], "Output")?,
+                    max: v[3].trim().parse().context("Max images must be a whole number")?,
+                    prefix: v[4].trim().to_string(),
+                    dry_run: v[5] == "true",
                 };
                 // Checked before anything is copied.
-                let upload = match v[5].trim() {
+                let upload = match v[0].trim() {
                     "" => None,
-                    cookie => Some(ichigo::UploadOpts::new(cookie, &v[6])?),
+                    cookie => Some(upload_opts(cookie, &v[6], &v[7], out)?),
                 };
                 let shared = RefCell::new(out);
                 crate::pack::run(&opts, upload.as_ref(), &mut Shared(&shared), &mut Shared(&shared), stop)?;
@@ -263,6 +318,7 @@ const INPUT: Field = Field {
     help: "A zip file, or a directory containing zip files",
     kind: Kind::Text,
     default: ".",
+    saved: None,
 };
 
 /// Run a tool, collecting what it would print: warnings first, then results.

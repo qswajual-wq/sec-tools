@@ -4,7 +4,10 @@
 //! the file in chunks, finish it, then wait for the translation job before
 //! the next file starts. Requests go through `curl`, like the rest of
 //! sec-tools. The access cookie reaches curl through a config on stdin, so it
-//! never shows up in the process list, and it is never written to disk.
+//! never shows up in the process list. It is kept for the next run in a file
+//! only the owner can read, until it expires or the site refuses it.
+
+mod store;
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
@@ -13,7 +16,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const DEFAULT_URL: &str = "https://ichigo.moe";
 /// Another server to talk to, for testing.
@@ -21,6 +24,8 @@ pub const URL_ENV: &str = "SEC_TOOLS_ICHIGO_URL";
 /// Where the command line looks for the access cookie before asking for it.
 pub const COOKIE_ENV: &str = "ICHIGO_ACCESS_COOKIE";
 pub const DEFAULT_LANG: &str = "vi";
+/// Minutes between the end of one batch folder and the start of the next.
+pub const DEFAULT_WAIT_MINUTES: u64 = 65;
 
 /// Written next to uploaded zips, so a second run does not upload them again.
 const MARKER: &str = ".ichigo-uploaded";
@@ -29,24 +34,67 @@ const API: &str = "/translate/as-reader-format";
 /// Smallest piece a failing upload is cut down to.
 const MIN_CHUNK: u64 = 256 * 1024;
 
-/// A checked access cookie and target language.
+/// A checked access cookie, the target language, and the pause between batches.
 pub struct UploadOpts {
     cookie: String,
     lang: String,
+    gap: Duration,
 }
 
 impl UploadOpts {
     /// `cookie` may be the bare value, `access_cookie=...`, or the whole
-    /// `Cookie:` header copied from the browser.
-    pub fn new(cookie: &str, lang: &str) -> Result<Self> {
+    /// `Cookie:` header copied from the browser. `gap` is how long to wait
+    /// after the zips of one folder before uploading those of the next.
+    pub fn new(cookie: &str, lang: &str, gap: Duration) -> Result<Self> {
         let lang = lang.trim();
         let lang = if lang.is_empty() { DEFAULT_LANG } else { lang };
         if lang.len() > 12 || !lang.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
             bail!("Language must be a code like vi or en, not {lang:?}");
         }
-        Ok(UploadOpts { cookie: parse_cookie(cookie)?, lang: lang.to_string() })
+        Ok(UploadOpts { cookie: parse_cookie(cookie)?, lang: lang.to_string(), gap })
+    }
+
+    /// Keep the access cookie for the next run.
+    pub fn save(&self) -> Result<()> {
+        store::save_to(&store::path()?, &self.cookie)
     }
 }
+
+/// The access cookie kept from an earlier run, while it is still valid. One
+/// that has expired (or is damaged) is removed and nothing is returned.
+pub fn saved_cookie() -> Option<String> {
+    saved_in(&store::path().ok()?)
+}
+
+fn saved_in(path: &Path) -> Option<String> {
+    let raw = fs::read_to_string(path).ok()?;
+    let cookie = parse_cookie(&raw).ok();
+    if cookie.is_none() {
+        let _ = store::remove(path);
+    }
+    cookie
+}
+
+/// Remove the saved access cookie from this machine.
+pub fn forget_cookie() -> Result<()> {
+    store::remove(&store::path()?)
+}
+
+/// The site did not accept the access cookie.
+#[derive(Debug)]
+struct Refused(u16);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(
+            f,
+            "the site refused the access cookie (HTTP {}): it is wrong or has expired; copy a fresh one from the browser",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for Refused {}
 
 fn parse_cookie(raw: &str) -> Result<String> {
     let raw = raw.trim().trim_matches(['"', '\'']);
@@ -162,7 +210,8 @@ fn is_zip(p: &Path) -> bool {
 
 /// Upload the zips one after the other, waiting for each translation to
 /// finish before the next upload, as the site's upload page does. Zips that
-/// an earlier run already uploaded are skipped.
+/// an earlier run already uploaded are skipped. The zips of one folder form a
+/// batch; between two batches the upload pauses for the time set in `opts`.
 pub fn run_upload(zips: &[PathBuf], opts: &UploadOpts, out: &mut dyn Write, stop: &AtomicBool) -> Result<()> {
     let base = match std::env::var(URL_ENV) {
         Ok(url) if !url.trim().is_empty() => url.trim().trim_end_matches('/').to_string(),
@@ -172,7 +221,12 @@ pub fn run_upload(zips: &[PathBuf], opts: &UploadOpts, out: &mut dyn Write, stop
     if !base.starts_with("https://") && !local {
         bail!("{URL_ENV} must be an https:// address");
     }
-    upload_all(&base, Duration::from_secs(1), zips, opts, out, stop)
+    let res = upload_all(&base, Duration::from_secs(1), zips, opts, out, stop);
+    if res.as_ref().is_err_and(|e| e.downcast_ref::<Refused>().is_some()) {
+        // Do not offer a cookie again that the site no longer takes.
+        let _ = forget_cookie();
+    }
+    res
 }
 
 /// `tick` is the unit all waits are counted in: one second, less in tests.
@@ -193,15 +247,29 @@ fn upload_all(
 
     let (mut uploaded, mut before, mut failed) = (0, 0, 0);
     let mut fatal = None;
+    // The folder being worked on, when the last upload in it ended, and the
+    // same for the folders before it: the pause counts from there.
+    let mut folder = None;
+    let (mut ended, mut earlier): (Option<SystemTime>, Option<SystemTime>) = (None, None);
     for (i, zip) in zips.iter().enumerate() {
         if stop.load(Ordering::Relaxed) {
             break;
+        }
+        if folder != zip.parent() {
+            folder = zip.parent();
+            earlier = earlier.max(ended.take());
         }
         let label = label(zip);
         if let Some(job) = uploaded_before(zip) {
             writeln!(out, "[{}/{}] {label}: already uploaded (job {job}), skipped", i + 1, zips.len())?;
             before += 1;
+            // An earlier run did it; the list of uploads was last written then.
+            ended = ended.max(fs::metadata(marker(zip)).and_then(|m| m.modified()).ok());
             continue;
+        }
+        let since = earlier.take().and_then(|t| t.elapsed().ok()).unwrap_or(Duration::MAX);
+        if since < opts.gap && !pause_between(opts.gap - since, &batch_name(zip), out, stop)? {
+            break;
         }
         let size = fs::metadata(zip).map(|m| m.len()).unwrap_or(0);
         writeln!(out, "[{}/{}] {label}  ({})", i + 1, zips.len(), human(size))?;
@@ -214,6 +282,7 @@ fn upload_all(
             }
             Ok(job) => {
                 uploaded += 1;
+                ended = Some(SystemTime::now());
                 let part = if job.status == "complete" { "" } else { "only " };
                 writeln!(out, "    done: {part}{} of {} images translated (job {})", job.done, job.total, job.id)?;
             }
@@ -234,7 +303,8 @@ fn upload_all(
     writeln!(out)?;
     writeln!(out, "{uploaded} translated, {before} uploaded earlier, {failed} failed, {left} left")?;
     if let Some(e) = fatal {
-        bail!("{e:#}. To continue later, run `ichigo upload` on the same folder: zips already uploaded are skipped");
+        writeln!(out, "To continue later, run `ichigo upload` on the same folder: zips already uploaded are skipped.")?;
+        return Err(e);
     }
     if stop.load(Ordering::Relaxed) {
         writeln!(out, "Stopped.")?;
@@ -244,6 +314,48 @@ fn upload_all(
         bail!("{failed} of {} zips were not translated", zips.len());
     }
     Ok(())
+}
+
+/// Wait out the pause between two batches, saying now and then how much is
+/// left. False when the user asked to stop meanwhile.
+fn pause_between(wait: Duration, next: &str, out: &mut dyn Write, stop: &AtomicBool) -> Result<bool> {
+    writeln!(out, "Waiting {} before {next}: the pause between two batches.", span(wait))?;
+    const NOTE: u64 = 600;
+    let end = Instant::now() + wait;
+    let mut noted = wait.as_secs().saturating_sub(1) / NOTE;
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(true);
+        }
+        if stop.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        let step = left.as_secs() / NOTE;
+        if step < noted {
+            noted = step;
+            writeln!(out, "    {} left", span(Duration::from_secs((step + 1) * NOTE)))?;
+        }
+        std::thread::sleep(left.min(Duration::from_millis(200)));
+    }
+}
+
+/// "1 h 05 min", "40 min", "30 s".
+fn span(d: Duration) -> String {
+    let minutes = d.as_secs().div_ceil(60);
+    match d.as_secs() {
+        s if s < 60 => format!("{} s", s.max(1)),
+        _ if minutes < 60 => format!("{minutes} min"),
+        _ => format!("{} h {:02} min", minutes / 60, minutes % 60),
+    }
+}
+
+/// Name of the folder a zip is in: its batch.
+fn batch_name(zip: &Path) -> String {
+    match zip.parent().and_then(Path::file_name) {
+        Some(dir) => dir.to_string_lossy().into_owned(),
+        None => "the next folder".to_string(),
+    }
 }
 
 /// `batch_001/name.zip`: the folder tells batches apart.
@@ -713,10 +825,7 @@ fn classify(r: &Reply) -> Fail {
     let detail = r.json.as_ref().map(|v| &v["detail"]);
     let kind = detail.and_then(|d| d["kind"].as_str()).unwrap_or("");
     match r.status {
-        401 | 403 => Fail::Stop(anyhow!(
-            "the site refused the access cookie (HTTP {}): it is wrong or has expired; copy a fresh one from the browser",
-            r.status
-        )),
+        401 | 403 => Fail::Stop(Refused(r.status).into()),
         429 => {
             let left = detail.and_then(|d| {
                 d["coolOffRemainingSeconds"].as_f64().or_else(|| {

@@ -53,7 +53,8 @@ enum Cmd {
 #[derive(Subcommand)]
 enum IchigoCmd {
     /// Upload zips one at a time, waiting for each translation. The access
-    /// cookie is read from $ICHIGO_ACCESS_COOKIE, or asked for
+    /// cookie is read from $ICHIGO_ACCESS_COOKIE, then the one saved by an
+    /// earlier run, or asked for
     Upload {
         /// Zip files, batch folders, or a folder holding batch folders.
         /// Zips uploaded by an earlier run are skipped
@@ -62,7 +63,12 @@ enum IchigoCmd {
         /// Language to translate into
         #[arg(long, default_value = ichigo::DEFAULT_LANG)]
         lang: String,
+        /// Minutes to pause after the zips of one folder before the next folder
+        #[arg(long, default_value_t = ichigo::DEFAULT_WAIT_MINUTES)]
+        wait: u64,
     },
+    /// Remove the saved access cookie from this machine
+    Forget,
 }
 
 #[derive(Subcommand)]
@@ -114,22 +120,27 @@ enum ZipsortCmd {
         #[arg(long)]
         dry_run: bool,
         /// Upload the copies to ichigo.moe afterwards. The access cookie is
-        /// read from $ICHIGO_ACCESS_COOKIE, or asked for
+        /// read from $ICHIGO_ACCESS_COOKIE, then the one saved by an earlier
+        /// run, or asked for
         #[arg(long)]
         upload: bool,
         /// Language to translate into, with --upload
         #[arg(long, default_value = ichigo::DEFAULT_LANG)]
         lang: String,
+        /// With --upload: minutes to pause after one batch before the next
+        #[arg(long, default_value_t = ichigo::DEFAULT_WAIT_MINUTES)]
+        wait: u64,
     },
 }
 
-/// The access cookie for ichigo.moe: from the environment, else typed in.
-fn ask_cookie(lang: &str) -> Result<ichigo::UploadOpts> {
+/// The access cookie for ichigo.moe: from the environment, else the one an
+/// earlier run saved (while it is valid), else typed in. It is kept for next time.
+fn ask_cookie(lang: &str, wait_minutes: u64) -> Result<ichigo::UploadOpts> {
     use io::Write;
-    let cookie = match std::env::var(ichigo::COOKIE_ENV) {
-        Ok(value) if !value.trim().is_empty() => value,
-        _ => {
-            let mut err = io::stderr();
+    let mut err = io::stderr();
+    let cookie = match std::env::var(ichigo::COOKIE_ENV).ok().filter(|v| !v.trim().is_empty()).or_else(ichigo::saved_cookie) {
+        Some(value) => value,
+        None => {
             write!(err, "Access cookie (access_cookie of your ichigo.moe login): ")?;
             err.flush()?;
             let mut line = String::new();
@@ -137,7 +148,11 @@ fn ask_cookie(lang: &str) -> Result<ichigo::UploadOpts> {
             line
         }
     };
-    ichigo::UploadOpts::new(&cookie, lang)
+    let opts = ichigo::UploadOpts::new(&cookie, lang, Duration::from_secs(wait_minutes.saturating_mul(60)))?;
+    if let Err(e) = opts.save() {
+        writeln!(err, "Warning: the access cookie could not be saved for next time ({e:#})")?;
+    }
+    Ok(opts)
 }
 
 /// Stop flag that is never set: on the command line, Ctrl-C ends a tool.
@@ -155,9 +170,9 @@ fn main() -> Result<()> {
         }
         Some(Cmd::Zipsort { cmd }) => match cmd {
             ZipsortCmd::Count { inputs } => zipsort::run_count(&inputs, &mut out, &mut err),
-            ZipsortCmd::Pack { inputs, out: dest, max, prefix, dry_run, upload, lang } => {
+            ZipsortCmd::Pack { inputs, out: dest, max, prefix, dry_run, upload, lang, wait } => {
                 // Asked before anything is copied.
-                let upload = if upload { Some(ask_cookie(&lang)?) } else { None };
+                let upload = if upload { Some(ask_cookie(&lang, wait)?) } else { None };
                 pack::run(
                     &zipsort::PackOpts { inputs, out: dest, max, prefix, dry_run },
                     upload.as_ref(),
@@ -167,9 +182,15 @@ fn main() -> Result<()> {
                 )
             }
         },
-        Some(Cmd::Ichigo { cmd: IchigoCmd::Upload { inputs, lang } }) => {
-            let opts = ask_cookie(&lang)?;
+        Some(Cmd::Ichigo { cmd: IchigoCmd::Upload { inputs, lang, wait } }) => {
+            let opts = ask_cookie(&lang, wait)?;
             ichigo::run_upload(&ichigo::collect(&inputs)?, &opts, &mut out, &NEVER)
+        }
+        Some(Cmd::Ichigo { cmd: IchigoCmd::Forget }) => {
+            use io::Write;
+            ichigo::forget_cookie()?;
+            writeln!(out, "The saved access cookie is removed.")?;
+            Ok(())
         }
         Some(Cmd::Dlwatch { dir, to, interval }) => dlwatch::run_watch(
             &dlwatch::WatchOpts { dir, dest: to, interval: Duration::from_secs(interval.max(1)) },

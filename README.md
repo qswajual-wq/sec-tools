@@ -75,12 +75,12 @@ file `._*`.
 `pack` có thể upload luôn các zip vừa copy lên [ichigo.moe](https://ichigo.moe)
 để dịch (xem [Tool: ichigo](#tool-ichigo)), lần lượt từng batch, từng zip.
 
-- Trong giao diện terminal: form `pack` có ô **Access cookie**. Dán giá trị
-  `access_cookie` của phiên đăng nhập ichigo.moe vào đó (ô này che nội dung, chỉ
-  hiện số ký tự). Để trống thì `pack` chỉ copy, không upload. Ô **Language** là
-  ngôn ngữ đích, mặc định `vi`.
-- Dòng lệnh: thêm `--upload` (và `--lang en` nếu cần). Cookie lấy từ biến môi
-  trường `ICHIGO_ACCESS_COOKIE`, không có thì tool hỏi.
+- Trong giao diện terminal: ô đầu tiên của form `pack` là **Access cookie**. Dán
+  giá trị `access_cookie` của phiên đăng nhập ichigo.moe vào đó (ô này che nội
+  dung, chỉ hiện số ký tự). Để trống thì `pack` chỉ copy, không upload. Ô
+  **Language** là ngôn ngữ đích, mặc định `vi`. Ô **Wait (min)** là số phút nghỉ
+  giữa hai batch, mặc định `65`.
+- Dòng lệnh: thêm `--upload` (và `--lang en`, `--wait 90` nếu cần).
 
 ```sh
 sec-tools zipsort pack ./zips --out ./sorted --upload
@@ -100,20 +100,50 @@ sec-tools ichigo upload ./sorted
 
 # Chỉ một batch, dịch sang tiếng Anh
 sec-tools ichigo upload ./sorted/batch_002 --lang en
+
+# Nghỉ 90 phút giữa hai batch (mặc định 65; 0 là không nghỉ)
+sec-tools ichigo upload ./sorted --wait 90
+
+# Xoá cookie đã lưu trên máy
+sec-tools ichigo forget
 ```
+
+### Access cookie
 
 Lấy cookie: đăng nhập ichigo.moe trên trình duyệt, mở DevTools (F12) > Storage
 (Firefox) hoặc Application (Chrome) > Cookies > `https://ichigo.moe`, copy giá
 trị của `access_cookie`. Dán nguyên dòng `Cookie: ...` hay `access_cookie=...`
-cũng được, tool tự tách. Cookie này có hạn (khoảng 30 ngày); hết hạn thì đăng
-nhập lại và copy cái mới.
+cũng được, tool tự tách.
 
-Cookie chỉ dùng cho lần chạy đó: không lưu ra đĩa, không hiện trên màn hình,
-không xuất hiện trong danh sách tiến trình. Nó là chìa khoá vào tài khoản của
-bạn, đừng dán vào chỗ nào khác.
+Cookie được lưu lại sau khi nhập, lần sau mở form là đã điền sẵn (vẫn bị che):
 
-Trong lúc chạy, mỗi zip in tiến độ upload, trạng thái dịch và mã job. File đã dịch
-tải về từ trang upload của ichigo.moe (mục lịch sử); tool này không tải về.
+- Lưu ở `~/.config/sec-tools/ichigo-cookie` (Windows: `%APPDATA%\sec-tools\ichigo-cookie`),
+  chỉ chủ máy đọc được.
+- Khi cookie hết hạn (khoảng 30 ngày), hoặc trang từ chối nó, tool xoá bản đã lưu
+  và ô nhập trở lại trống: đăng nhập lại ichigo.moe rồi dán cookie mới.
+- Đổi cookie: dán cookie mới vào ô (dán sẽ thay hẳn giá trị cũ). Nhấn `Backspace`
+  một lần để xoá trắng ô.
+- Ở dòng lệnh, cookie lấy theo thứ tự: biến môi trường `ICHIGO_ACCESS_COOKIE`,
+  rồi cookie đã lưu, không có thì tool hỏi.
+
+Cookie này là chìa khoá vào tài khoản của bạn, đừng dán vào chỗ nào khác. Nó
+không hiện trên màn hình và không xuất hiện trong danh sách tiến trình.
+
+### Nghỉ giữa hai batch
+
+Các zip trong cùng một folder là một batch. Upload xong batch này, tool nghỉ rồi
+mới upload batch kế tiếp: mặc định **65 phút** (1 tiếng 5 phút), đổi ở ô
+**Wait (min)** hoặc `--wait <số phút>`. Trong lúc nghỉ, cứ 10 phút tool in thời
+gian còn lại; màn hình phải để mở cho tới khi xong hết.
+
+Thời gian nghỉ tính từ lúc batch trước upload xong, kể cả khi batch đó do một lần
+chạy trước upload: dừng giữa chừng rồi chạy lại thì tool chỉ chờ nốt phần còn
+thiếu. Batch nào đã upload từ lâu hơn thời gian nghỉ thì không phải chờ.
+
+### Khi chạy
+
+Mỗi zip in tiến độ upload, trạng thái dịch và mã job. File đã dịch tải về từ
+trang upload của ichigo.moe (mục lịch sử); tool này không tải về.
 
 - **Chạy lại không upload trùng.** Mỗi folder có file `.ichigo-uploaded` ghi các
   zip đã upload xong. Lần sau các zip đó được bỏ qua. Muốn upload lại thì xoá

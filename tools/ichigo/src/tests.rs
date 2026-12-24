@@ -37,9 +37,9 @@ fn refuses_what_is_not_a_usable_access_cookie() {
 
 #[test]
 fn language_defaults_to_vietnamese_and_must_be_a_code() {
-    assert_eq!(UploadOpts::new(ACCESS, "").unwrap().lang, "vi");
-    assert_eq!(UploadOpts::new(ACCESS, " zh-CN ").unwrap().lang, "zh-CN");
-    assert!(UploadOpts::new(ACCESS, "vi\",\"x\":\"").is_err());
+    assert_eq!(UploadOpts::new(ACCESS, "", Duration::ZERO).unwrap().lang, "vi");
+    assert_eq!(UploadOpts::new(ACCESS, " zh-CN ", Duration::ZERO).unwrap().lang, "zh-CN");
+    assert!(UploadOpts::new(ACCESS, "vi\",\"x\":\"", Duration::ZERO).is_err());
 }
 
 #[test]
@@ -245,8 +245,12 @@ fn folder(test: &str, files: &[(&str, usize)]) -> (PathBuf, Vec<PathBuf>) {
 
 /// Run the upload; returns what it printed and how it ended.
 fn run(base: &str, cookie: &str, zips: &[PathBuf]) -> (String, Result<()>) {
+    run_with_gap(base, cookie, zips, Duration::ZERO)
+}
+
+fn run_with_gap(base: &str, cookie: &str, zips: &[PathBuf], gap: Duration) -> (String, Result<()>) {
     let mut out = Vec::new();
-    let opts = UploadOpts::new(cookie, "vi").unwrap();
+    let opts = UploadOpts::new(cookie, "vi", gap).unwrap();
     let res = upload_all(base, Duration::from_millis(1), zips, &opts, &mut out, &AtomicBool::new(false));
     (String::from_utf8(out).unwrap(), res)
 }
@@ -295,7 +299,9 @@ fn a_refused_cookie_stops_the_run() {
     let (dir, zips) = folder("cookie", &[("a.zip", 300), ("b.zip", 300)]);
     let other = ACCESS.replace(".c2ln", ".b3Ro");
     let (text, res) = run(&base, &other, &zips);
-    let err = format!("{:#}", res.unwrap_err());
+    let err = res.unwrap_err();
+    assert!(err.downcast_ref::<Refused>().is_some(), "marked, so the saved cookie can be dropped");
+    let err = format!("{err:#}");
     assert!(err.contains("refused the access cookie (HTTP 401)"), "{err}");
     assert!(text.contains("0 translated, 0 uploaded earlier, 0 failed, 2 left"), "{text}");
     assert!(!text.contains("b.zip"), "the second zip is not even tried: {text}");
@@ -309,10 +315,10 @@ fn an_upload_limit_stops_the_run_and_says_for_how_long() {
     let limit = json!({"detail": {"coolOffStartEpoch": 1, "coolOffRemainingSeconds": 590}});
     let (base, _) = site(Site { chunk: 4096, limit: Some(limit), ..Site::default() });
     let (dir, zips) = folder("limit", &[("a.zip", 300)]);
-    let (_, res) = run(&base, ACCESS, &zips);
+    let (text, res) = run(&base, ACCESS, &zips);
     let err = format!("{:#}", res.unwrap_err());
     assert!(err.contains("takes uploads again in about 10 minutes"), "{err}");
-    assert!(err.contains("zips already uploaded are skipped"), "{err}");
+    assert!(text.contains("zips already uploaded are skipped"), "{text}");
     fs::remove_dir_all(dir.parent().unwrap()).unwrap();
 }
 
@@ -351,7 +357,7 @@ fn a_job_the_site_fails_can_be_uploaded_again_and_a_partial_one_is_reported() {
 fn stops_between_files_when_asked() {
     let (dir, zips) = folder("stop", &[("a.zip", 300)]);
     let mut out = Vec::new();
-    let opts = UploadOpts::new(ACCESS, "vi").unwrap();
+    let opts = UploadOpts::new(ACCESS, "vi", Duration::ZERO).unwrap();
     // No server at all: a stopped run must not even try to reach one.
     let res = upload_all("http://127.0.0.1:9", Duration::from_millis(1), &zips, &opts, &mut out, &AtomicBool::new(true));
     res.unwrap();
@@ -374,4 +380,102 @@ fn collects_zips_from_a_folder_and_its_batch_folders_in_order() {
     assert_eq!(names, ["top.zip", "batch_001/a.zip", "batch_001/b.ZIP", "batch_002/c.zip"]);
     assert!(collect(&[root.join("missing")]).is_err());
     fs::remove_dir_all(&root).unwrap();
+}
+
+/// Two batch folders under one root, one zip each.
+fn two_batches(test: &str) -> (PathBuf, Vec<PathBuf>) {
+    let root = std::env::temp_dir().join(format!("ichigo-{test}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let zips = ["batch_001/a.zip", "batch_001/b.zip", "batch_002/c.zip"].map(|file| root.join(file));
+    for zip in &zips {
+        fs::create_dir_all(zip.parent().unwrap()).unwrap();
+        fs::write(zip, vec![7u8; 300]).unwrap();
+    }
+    (root, zips.to_vec())
+}
+
+#[test]
+fn pauses_between_two_batches_but_not_inside_one() {
+    let (base, state) = site(Site { chunk: 4096, ..Site::default() });
+    let (root, zips) = two_batches("gap");
+    let gap = Duration::from_millis(1500);
+    let started = Instant::now();
+    let (text, res) = run_with_gap(&base, ACCESS, &zips, gap);
+    res.unwrap_or_else(|e| panic!("{e:#}\n{text}"));
+    assert!(started.elapsed() >= gap, "the second batch starts only after the pause");
+    assert_eq!(text.matches("Waiting").count(), 1, "{text}");
+    let (wait, second, third) = (text.find("Waiting 1 s before batch_002").unwrap(), text.find("[2/3]").unwrap(), text.find("[3/3]").unwrap());
+    assert!(second < wait && wait < third, "{text}");
+    assert_eq!(state.lock().unwrap().files.len(), 3);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_later_run_still_waits_out_what_is_left_of_the_pause() {
+    let (base, _) = site(Site { chunk: 4096, ..Site::default() });
+    let (root, zips) = two_batches("gap-resume");
+    // The first batch was uploaded by an earlier run, just now.
+    let (text, res) = run_with_gap(&base, ACCESS, &zips[..2], Duration::from_secs(3600));
+    res.unwrap_or_else(|e| panic!("{e:#}\n{text}"));
+    assert!(!text.contains("Waiting"), "one batch alone never waits: {text}");
+
+    // Asked to stop while waiting: the next batch is not touched.
+    let stop = AtomicBool::new(false);
+    let mut out = Vec::new();
+    let opts = UploadOpts::new(ACCESS, "vi", Duration::from_secs(3600)).unwrap();
+    let res = std::thread::scope(|s| {
+        s.spawn(|| {
+            std::thread::sleep(Duration::from_millis(600));
+            stop.store(true, Ordering::Relaxed);
+        });
+        upload_all(&base, Duration::from_millis(1), &zips, &opts, &mut out, &stop)
+    });
+    res.unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.contains("Waiting 1 h 00 min before batch_002"), "{text}");
+    assert!(text.contains("0 translated, 2 uploaded earlier, 0 failed, 1 left") && text.contains("Stopped."), "{text}");
+
+    // Long after the first batch, nothing is left to wait for.
+    let old = SystemTime::now() - Duration::from_secs(2 * 3600);
+    fs::File::options().write(true).open(root.join("batch_001").join(MARKER)).unwrap().set_modified(old).unwrap();
+    let (text, res) = run_with_gap(&base, ACCESS, &zips, Duration::from_secs(3600));
+    res.unwrap_or_else(|e| panic!("{e:#}\n{text}"));
+    assert!(!text.contains("Waiting"), "{text}");
+    assert!(text.contains("1 translated, 2 uploaded earlier, 0 failed, 0 left"), "{text}");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn says_how_long_a_wait_is() {
+    assert_eq!(span(Duration::from_secs(65 * 60)), "1 h 05 min");
+    assert_eq!(span(Duration::from_secs(3600)), "1 h 00 min");
+    assert_eq!(span(Duration::from_secs(40 * 60)), "40 min");
+    assert_eq!(span(Duration::from_secs(61)), "2 min");
+    assert_eq!(span(Duration::from_secs(30)), "30 s");
+}
+
+#[test]
+fn keeps_the_cookie_until_it_expires() {
+    let dir = std::env::temp_dir().join(format!("ichigo-store-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let path = dir.join("sec-tools").join("ichigo-cookie");
+    assert_eq!(saved_in(&path), None, "nothing saved yet");
+
+    store::save_to(&path, ACCESS).unwrap();
+    assert_eq!(saved_in(&path).as_deref(), Some(ACCESS));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600, "only the owner may read it");
+    }
+
+    store::save_to(&path, EXPIRED).unwrap();
+    assert_eq!(saved_in(&path), None, "an expired cookie is not offered again");
+    assert!(!path.exists(), "and it is removed");
+
+    fs::write(&path, "garbage").unwrap();
+    assert_eq!(saved_in(&path), None);
+    assert!(!path.exists());
+    store::remove(&path).unwrap();
+    fs::remove_dir_all(&dir).unwrap();
 }
