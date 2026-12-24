@@ -55,8 +55,8 @@ sec-tools zipsort pack ./zips --out ./sorted
 sec-tools zipsort pack ./zips --out ./sorted --max 500 --prefix lot
 ```
 
-Trong giao diện terminal, `pack` mặc định bật "Dry run"; tắt nó đi (Space)
-thì file zip mới bị di chuyển thật.
+Trong giao diện terminal, `pack` mặc định tắt "Dry run", tức là nhấn Enter sẽ
+di chuyển file zip thật. Muốn xem kế hoạch trước thì bật "Dry run" lên (Space).
 
 Kết quả: `sorted/batch_001`, `sorted/batch_002`, ... Mỗi folder chứa các zip
 với tổng ảnh ≤ `--max`. Zip nào một mình đã vượt `--max` sẽ được đặt riêng

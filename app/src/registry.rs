@@ -135,9 +135,9 @@ const ZIPSORT: Tool = Tool {
                 },
                 Field {
                     label: "Dry run",
-                    help: "On: only show the plan. Off: really MOVE the zip files",
+                    help: "Off: really MOVE the zip files. On: only show the plan",
                     kind: Kind::Toggle,
-                    default: "true",
+                    default: "false",
                 },
             ],
             run: |v| {

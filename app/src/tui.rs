@@ -582,7 +582,7 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.screen, Screen::Form);
         assert_eq!(app.cur_action().name, "pack");
-        assert_eq!(app.values[4], "true", "pack must default to dry run");
+        assert_eq!(app.values[4], "false", "pack moves files unless dry run is switched on");
 
         // Replace the input path with one that does not exist.
         press(&mut app, KeyCode::Backspace);
@@ -707,6 +707,6 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         press(&mut app, KeyCode::Up); // wraps to the last field: Dry run
         press(&mut app, KeyCode::Char(' '));
-        assert_eq!(app.values[4], "false");
+        assert_eq!(app.values[4], "true");
     }
 }
