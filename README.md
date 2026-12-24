@@ -37,7 +37,7 @@ Mỗi tool cũng gọi trực tiếp được, tiện cho script: `sec-tools <to
 
 ## Tool: zipsort
 
-Đếm số ảnh trong từng file zip và chia các zip vào các folder sao cho
+Đếm số ảnh trong từng file zip và copy các zip vào các folder sao cho
 tổng ảnh mỗi folder không vượt quá giới hạn (mặc định 300).
 
 ```sh
@@ -45,10 +45,10 @@ tổng ảnh mỗi folder không vượt quá giới hạn (mặc định 300).
 sec-tools zipsort count ./zips
 sec-tools zipsort count a.zip b.zip
 
-# Xem kế hoạch chia folder, chưa di chuyển gì
+# Xem kế hoạch chia folder, chưa copy gì
 sec-tools zipsort pack ./zips --out ./sorted --dry-run
 
-# Di chuyển thật, tối đa 300 ảnh mỗi folder
+# Copy thật, tối đa 300 ảnh mỗi folder
 sec-tools zipsort pack ./zips --out ./sorted
 
 # Đổi giới hạn và tên folder
@@ -56,7 +56,10 @@ sec-tools zipsort pack ./zips --out ./sorted --max 500 --prefix lot
 ```
 
 Trong giao diện terminal, `pack` mặc định tắt "Dry run", tức là nhấn Enter sẽ
-di chuyển file zip thật. Muốn xem kế hoạch trước thì bật "Dry run" lên (Space).
+copy file zip thật. Muốn xem kế hoạch trước thì bật "Dry run" lên (Space).
+
+`pack` copy chứ không di chuyển: file zip gốc vẫn nằm nguyên chỗ cũ, bản copy giữ
+nguyên nội dung và thời gian sửa đổi. Cần đủ dung lượng đĩa cho bản copy.
 
 Kết quả: `sorted/batch_001`, `sorted/batch_002`, ... Mỗi folder chứa các zip
 với tổng ảnh ≤ `--max`. Zip nào một mình đã vượt `--max` sẽ được đặt riêng
@@ -65,6 +68,33 @@ một folder và in cảnh báo (tool không tách nội dung zip).
 Ảnh được nhận diện theo đuôi file: jpg, jpeg, png, gif, bmp, webp, tif, tiff,
 heic, heif, avif, svg (không phân biệt hoa thường). Bỏ qua `__MACOSX/` và
 file `._*`.
+
+## Tool: dlwatch
+
+Chạy liên tục, theo dõi thư mục Downloads. Hễ có file `.zip` hoặc `.rar` mới tải
+xong là chuyển (move) nó sang thư mục hiện tại, tức thư mục terminal đang đứng
+lúc bạn chạy `sec-tools`.
+
+```sh
+# Đứng ở thư mục muốn nhận file rồi chạy. Dừng bằng Ctrl-C
+cd ~/Workspace/"test test"
+sec-tools dlwatch
+
+# Tự chọn thư mục theo dõi, thư mục đích và chu kỳ kiểm tra (giây)
+sec-tools dlwatch --dir ~/Downloads --to ~/Workspace/inbox --interval 5
+```
+
+Trong giao diện terminal: chọn `dlwatch` > `watch`, để trống hai ô đầu để dùng mặc
+định, nhấn Enter. Màn hình hiện nhật ký trực tiếp; `Esc` dừng theo dõi và quay lại.
+
+- **Thư mục Downloads theo hệ điều hành**: Windows lấy theo cài đặt của hệ thống (kể
+  cả khi bạn đã dời Downloads sang ổ khác), Linux đọc cấu hình XDG (ví dụ máy tiếng
+  Việt là `~/Tải xuống`), macOS là `~/Downloads`.
+- **Chỉ file mới**: zip/rar có sẵn trong Downloads lúc bắt đầu theo dõi được giữ nguyên.
+- **Chờ tải xong**: file chỉ được chuyển khi không còn file tạm của trình duyệt
+  (`.crdownload`, `.part`, ...) và kích thước đứng yên qua hai lần kiểm tra.
+- **Không ghi đè**: trùng tên ở thư mục đích thì thêm ` (1)`, ` (2)`, ...
+- Chỉ xét file nằm trực tiếp trong Downloads, không vào thư mục con.
 
 ## Tool: auth
 

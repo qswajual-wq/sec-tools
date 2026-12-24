@@ -24,6 +24,19 @@ enum Cmd {
         #[command(subcommand)]
         cmd: ZipsortCmd,
     },
+    /// Watch the Downloads folder and move new .zip/.rar files into a folder.
+    /// Runs until stopped with Ctrl-C
+    Dlwatch {
+        /// Folder to watch (default: the Downloads folder of this system)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Folder the new archives are moved into (default: the current folder)
+        #[arg(long)]
+        to: Option<PathBuf>,
+        /// Seconds between two looks at the folder
+        #[arg(long, default_value_t = 2)]
+        interval: u64,
+    },
     /// Log in to api-services with a PIN in the browser and keep the token
     Auth {
         #[command(subcommand)]
@@ -62,7 +75,7 @@ enum ZipsortCmd {
         #[arg(required = true)]
         inputs: Vec<PathBuf>,
     },
-    /// Move zip files into batch folders, each holding at most --max images
+    /// Copy zip files into batch folders, each holding at most --max images
     Pack {
         /// Zip files or directories containing zip files
         #[arg(required = true)]
@@ -76,7 +89,7 @@ enum ZipsortCmd {
         /// Prefix for generated folder names (batch_001, batch_002, ...)
         #[arg(long, default_value = "batch")]
         prefix: String,
-        /// Only print the plan, do not move anything
+        /// Only print the plan, do not copy anything
         #[arg(long)]
         dry_run: bool,
     },
@@ -100,6 +113,12 @@ fn main() -> Result<()> {
                 &mut err,
             ),
         },
+        Some(Cmd::Dlwatch { dir, to, interval }) => dlwatch::run_watch(
+            &dlwatch::WatchOpts { dir, dest: to, interval: Duration::from_secs(interval.max(1)) },
+            &mut out,
+            // Never set: on the command line the watch ends with Ctrl-C.
+            &std::sync::atomic::AtomicBool::new(false),
+        ),
         Some(Cmd::Auth { cmd }) => match cmd {
             AuthCmd::Login { paste: true, .. } => {
                 use io::Write;

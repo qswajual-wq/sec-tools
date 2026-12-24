@@ -18,7 +18,7 @@ pub struct PackOpts {
     pub max: usize,
     /// Prefix for generated folder names (batch_001, batch_002, ...)
     pub prefix: String,
-    /// Only print the plan, do not move anything
+    /// Only print the plan, do not copy anything
     pub dry_run: bool,
 }
 
@@ -48,7 +48,8 @@ pub fn run_count(inputs: &[PathBuf], out: &mut dyn Write, err: &mut dyn Write) -
     Ok(())
 }
 
-/// Move zip files into batch folders, each holding at most `max` images.
+/// Copy zip files into batch folders, each holding at most `max` images.
+/// The originals stay where they are.
 pub fn run_pack(a: &PackOpts, out: &mut dyn Write, err: &mut dyn Write) -> Result<()> {
     if a.max == 0 {
         bail!("--max must be greater than 0");
@@ -76,7 +77,7 @@ pub fn run_pack(a: &PackOpts, out: &mut dyn Write, err: &mut dyn Write) -> Resul
                 if dest.exists() {
                     bail!("destination already exists: {}", dest.display());
                 }
-                move_file(&z.path, &dest)?;
+                copy_file(&z.path, &dest)?;
             }
         }
     }
@@ -90,7 +91,7 @@ pub fn run_pack(a: &PackOpts, out: &mut dyn Write, err: &mut dyn Write) -> Resul
         total,
         bins.len(),
         a.max,
-        if a.dry_run { "  [dry run, nothing moved]" } else { "" }
+        if a.dry_run { "  [dry run, nothing copied]" } else { "" }
     )?;
     Ok(())
 }
@@ -194,17 +195,17 @@ fn pack(infos: &[ZipInfo], max: usize) -> Vec<Bin> {
     bins
 }
 
-/// Rename, falling back to copy + delete when crossing filesystems.
-fn move_file(from: &Path, to: &Path) -> Result<()> {
-    match fs::rename(from, to) {
-        Ok(()) => Ok(()),
-        Err(e) if e.raw_os_error() == Some(18) /* EXDEV */ => {
-            fs::copy(from, to).with_context(|| format!("copy {} -> {}", from.display(), to.display()))?;
-            fs::remove_file(from).with_context(|| format!("remove {}", from.display()))?;
-            Ok(())
-        }
-        Err(e) => Err(e).with_context(|| format!("move {} -> {}", from.display(), to.display())),
+/// Copy a zip, keeping its modification time. The original is left alone;
+/// a copy that fails halfway is removed so no broken zip stays behind.
+fn copy_file(from: &Path, to: &Path) -> Result<()> {
+    let res = fs::copy(from, to).and_then(|_| {
+        let modified = fs::metadata(from)?.modified()?;
+        fs::File::options().write(true).open(to)?.set_modified(modified)
+    });
+    if res.is_err() {
+        let _ = fs::remove_file(to);
     }
+    res.with_context(|| format!("copy {} -> {}", from.display(), to.display()))
 }
 
 #[cfg(test)]
@@ -222,6 +223,26 @@ mod tests {
         assert!(!is_image_name("readme.txt"));
         assert!(!is_image_name(".png"));
         assert!(!is_image_name("noext"));
+    }
+
+    #[test]
+    fn copy_keeps_the_original_and_its_timestamp() {
+        let dir = std::env::temp_dir().join(format!("zipsort-copy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (from, to) = (dir.join("a.zip"), dir.join("b.zip"));
+        fs::write(&from, b"zip bytes").unwrap();
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        fs::File::options().write(true).open(&from).unwrap().set_modified(old).unwrap();
+
+        copy_file(&from, &to).unwrap();
+        assert_eq!(fs::read(&from).unwrap(), b"zip bytes", "original must stay");
+        assert_eq!(fs::read(&to).unwrap(), b"zip bytes");
+        assert_eq!(fs::metadata(&to).unwrap().modified().unwrap(), old);
+
+        assert!(copy_file(&dir.join("missing.zip"), &dir.join("c.zip")).is_err());
+        assert!(!dir.join("c.zip").exists(), "a failed copy leaves nothing behind");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

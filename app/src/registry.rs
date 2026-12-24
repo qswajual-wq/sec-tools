@@ -7,6 +7,7 @@
 use anyhow::{bail, Context, Result};
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 pub struct Tool {
@@ -20,8 +21,17 @@ pub struct Action {
     pub desc: &'static str,
     /// May be empty: the action then runs as soon as it is selected.
     pub fields: &'static [Field],
-    /// Receives one value per field, in order ("true"/"false" for toggles).
-    pub run: fn(&[String]) -> Outcome,
+    pub run: Run,
+}
+
+/// How an action runs. Both kinds receive one value per field, in order
+/// ("true"/"false" for toggles).
+#[derive(Clone, Copy)]
+pub enum Run {
+    /// Runs to the end, then its whole output is shown.
+    Once(fn(&[String]) -> Outcome),
+    /// Keeps running: writes lines as things happen, until the flag is set.
+    Live(fn(&[String], &mut dyn Write, &AtomicBool) -> Result<()>),
 }
 
 pub struct Field {
@@ -46,7 +56,45 @@ pub fn tools() -> &'static [Tool] {
     TOOLS
 }
 
-static TOOLS: &[Tool] = &[ZIPSORT, AUTH];
+static TOOLS: &[Tool] = &[ZIPSORT, AUTH, DLWATCH];
+
+const DLWATCH: Tool = Tool {
+    name: "dlwatch",
+    desc: "Watch Downloads, move new zip/rar files into a folder",
+    actions: &[Action {
+        name: "watch",
+        desc: "Keep watching until you leave this screen",
+        fields: &[
+            Field {
+                label: "Watch",
+                help: "Folder to watch; leave empty for the Downloads folder of this system",
+                kind: Kind::Text,
+                default: "",
+            },
+            Field {
+                label: "Move to",
+                help: "Where new zip/rar files go; leave empty for the current folder (Dir, top left)",
+                kind: Kind::Text,
+                default: "",
+            },
+            Field {
+                label: "Interval",
+                help: "Seconds between two looks at the folder",
+                kind: Kind::Text,
+                default: "2",
+            },
+        ],
+        run: Run::Live(|v, out, stop| {
+            let secs: u64 = v[2].trim().parse().context("Interval must be a whole number of seconds")?;
+            let opts = dlwatch::WatchOpts {
+                dir: optional_path(&v[0]),
+                dest: optional_path(&v[1]),
+                interval: Duration::from_secs(secs.max(1)),
+            };
+            dlwatch::run_watch(&opts, out, stop)
+        }),
+    }],
+};
 
 const AUTH: Tool = Tool {
     name: "auth",
@@ -69,7 +117,7 @@ const AUTH: Tool = Tool {
                     default: "120",
                 },
             ],
-            run: |v| {
+            run: Run::Once(|v| {
                 capture(|out, err| {
                     let secs: u64 = v[1].trim().parse().context("Timeout must be a whole number of seconds")?;
                     let opts = auth::LoginOpts {
@@ -81,19 +129,19 @@ const AUTH: Tool = Tool {
                     };
                     auth::run_login(&opts, out, err)
                 })
-            },
+            }),
         },
         Action {
             name: "status",
             desc: "Show who is logged in and whether the token still works",
             fields: &[],
-            run: |_| capture(auth::run_status),
+            run: Run::Once(|_| capture(auth::run_status)),
         },
         Action {
             name: "logout",
             desc: "Revoke the token on the server and remove it from this machine",
             fields: &[],
-            run: |_| capture(auth::run_logout),
+            run: Run::Once(|_| capture(auth::run_logout)),
         },
     ],
 };
@@ -106,13 +154,13 @@ const ZIPSORT: Tool = Tool {
             name: "count",
             desc: "Print the number of images inside each zip file",
             fields: &[INPUT],
-            run: |v| {
+            run: Run::Once(|v| {
                 capture(|out, err| zipsort::run_count(&[path(&v[0], "Input")?], out, err))
-            },
+            }),
         },
         Action {
             name: "pack",
-            desc: "Move zips into batch folders with an image cap per folder",
+            desc: "Copy zips into batch folders with an image cap per folder",
             fields: &[
                 INPUT,
                 Field {
@@ -135,12 +183,12 @@ const ZIPSORT: Tool = Tool {
                 },
                 Field {
                     label: "Dry run",
-                    help: "Off: really MOVE the zip files. On: only show the plan",
+                    help: "Off: copy the zip files (originals stay). On: only show the plan",
                     kind: Kind::Toggle,
                     default: "false",
                 },
             ],
-            run: |v| {
+            run: Run::Once(|v| {
                 capture(|out, err| {
                     let opts = zipsort::PackOpts {
                         inputs: vec![path(&v[0], "Input")?],
@@ -151,7 +199,7 @@ const ZIPSORT: Tool = Tool {
                     };
                     zipsort::run_pack(&opts, out, err)
                 })
-            },
+            }),
         },
     ],
 };
@@ -173,6 +221,11 @@ fn capture(f: impl FnOnce(&mut dyn Write, &mut dyn Write) -> Result<()>) -> Outc
         text.push_str(&format!("Error: {e:#}\n"));
     }
     Outcome { text, ok: res.is_ok() }
+}
+
+/// Like `path`, but empty text means "use the default".
+fn optional_path(raw: &str) -> Option<PathBuf> {
+    path(raw, "").ok()
 }
 
 /// Turn typed text into a path, expanding a leading `~`.

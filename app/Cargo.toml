@@ -1,6 +1,6 @@
 [package]
 name = "sec-tools"
-version = "0.1.7"
+version = "0.1.8"
 edition = "2021"
 description = "Terminal launcher for the sec-tools collection"
 license = "MIT"
@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1"
 auth = { path = "../tools/auth" }
+dlwatch = { path = "../tools/dlwatch" }
 clap = { version = "4", features = ["derive"] }
 ratatui = "0.30"
 zipsort = { path = "../tools/zipsort" }

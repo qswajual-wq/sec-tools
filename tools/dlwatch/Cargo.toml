@@ -1,0 +1,11 @@
+[package]
+name = "dlwatch"
+version = "0.1.0"
+edition = "2021"
+description = "Watch the Downloads folder and move new zip/rar files into another folder"
+license = "MIT"
+repository = "https://github.com/qswajual-wq/sec-tools"
+
+[dependencies]
+anyhow = "1"
+dirs = "7.0.0"

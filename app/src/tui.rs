@@ -1,6 +1,6 @@
 //! k9s-style terminal UI: pick a tool, pick an action, fill in the form, run.
 
-use crate::registry::{self, Action, Kind, Tool};
+use crate::registry::{self, Action, Kind, Run, Tool};
 use crate::update;
 use anyhow::Result;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -9,7 +9,12 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Cell, Clear, Padding, Paragraph, Row, Table, TableState, Wrap};
 use ratatui::{DefaultTerminal, Frame};
-use std::io;
+use std::cell::Cell as StdCell;
+use std::io::{self, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Arc;
+use std::thread;
 use std::time::Duration;
 
 const ORANGE: Color = Color::Indexed(214);
@@ -86,6 +91,7 @@ fn event_loop(term: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                 }
             }
         }
+        app.pump_live();
         if let Ok(version) = newer.try_recv() {
             app.notify_update(version);
         }
@@ -101,6 +107,43 @@ enum Screen {
     Output,
 }
 
+/// Most lines kept from an action that runs for days.
+const MAX_LIVE_LINES: usize = 2000;
+
+/// An action still running on its own thread.
+struct Live {
+    lines: Receiver<LiveMsg>,
+    stop: Arc<AtomicBool>,
+}
+
+enum LiveMsg {
+    Line(String),
+    Done { ok: bool },
+}
+
+/// Turns what a live action writes into one message per line.
+struct LineSender {
+    tx: Sender<LiveMsg>,
+    partial: Vec<u8>,
+}
+
+impl Write for LineSender {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.partial.extend_from_slice(buf);
+        while let Some(end) = self.partial.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = self.partial.drain(..=end).collect();
+            let text = String::from_utf8_lossy(&line[..end]).into_owned();
+            // The UI may have gone away; the action then just runs to its stop.
+            let _ = self.tx.send(LiveMsg::Line(text));
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 struct App {
     screen: Screen,
     tool: usize,
@@ -110,6 +153,12 @@ struct App {
     output: Vec<String>,
     ok: bool,
     scroll: usize,
+    /// The action whose output is still coming in, if any.
+    live: Option<Live>,
+    /// Keep the newest output lines in view.
+    follow: bool,
+    /// Rows the output panel had when last drawn.
+    view_rows: StdCell<usize>,
     /// Who is logged in, as far as known.
     user: Option<String>,
     /// Newer release found on the server, if any.
@@ -133,6 +182,9 @@ impl App {
             output: Vec::new(),
             ok: true,
             scroll: 0,
+            live: None,
+            follow: false,
+            view_rows: StdCell::new(0),
             user: None,
             update: None,
             update_popup: false,
@@ -223,14 +275,74 @@ impl App {
     }
 
     fn run_action(&mut self) {
-        let res = (self.cur_action().run)(&self.values);
-        self.output = res.text.lines().map(str::to_string).collect();
-        self.ok = res.ok;
+        self.stop_live();
         self.scroll = 0;
+        self.follow = false;
         self.screen = Screen::Output;
+        match self.cur_action().run {
+            Run::Once(run) => {
+                let res = run(&self.values);
+                self.output = res.text.lines().map(str::to_string).collect();
+                self.ok = res.ok;
+            }
+            Run::Live(run) => {
+                let (tx, lines) = mpsc::channel();
+                let stop = Arc::new(AtomicBool::new(false));
+                let (values, flag) = (self.values.clone(), Arc::clone(&stop));
+                thread::spawn(move || {
+                    let mut out = LineSender { tx: tx.clone(), partial: Vec::new() };
+                    let res = run(&values, &mut out, &flag);
+                    if let Err(e) = &res {
+                        let _ = tx.send(LiveMsg::Line(format!("Error: {e:#}")));
+                    }
+                    let _ = tx.send(LiveMsg::Done { ok: res.is_ok() });
+                });
+                self.output.clear();
+                self.ok = true;
+                self.follow = true;
+                self.live = Some(Live { lines, stop });
+            }
+        }
         if self.cur_tool().name == "auth" {
             // Login and logout change who is shown in the header.
             self.user = auth::saved_username();
+        }
+    }
+
+    /// Take in what the running action has written since the last call.
+    fn pump_live(&mut self) {
+        let Some(live) = &self.live else { return };
+        let mut finished = None;
+        while let Ok(msg) = live.lines.try_recv() {
+            match msg {
+                LiveMsg::Line(line) => self.output.push(line),
+                LiveMsg::Done { ok } => finished = Some(ok),
+            }
+        }
+        if self.output.len() > MAX_LIVE_LINES {
+            let extra = self.output.len() - MAX_LIVE_LINES;
+            self.output.drain(..extra);
+            self.scroll = self.scroll.saturating_sub(extra);
+        }
+        if let Some(ok) = finished {
+            self.ok = ok;
+            self.live = None;
+        }
+    }
+
+    /// Ask the running action to end; it stops within a moment on its own thread.
+    fn stop_live(&mut self) {
+        if let Some(live) = self.live.take() {
+            live.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// First output line shown: the tail while following, else where the user scrolled.
+    fn first_line(&self) -> usize {
+        if self.follow {
+            self.output.len().saturating_sub(self.view_rows.get().max(1))
+        } else {
+            self.scroll
         }
     }
 
@@ -275,18 +387,27 @@ impl App {
 
     fn on_output_key(&mut self, key: KeyEvent) {
         let last = self.output.len().saturating_sub(1);
+        // Scrolling starts from what is on screen and stops following the tail.
+        let from = self.first_line();
+        let scroll_to = |app: &mut App, line: usize| {
+            app.scroll = line.min(last);
+            app.follow = false;
+        };
         match key.code {
             KeyCode::Char('q') => self.quit = true,
             KeyCode::Esc | KeyCode::Enter | KeyCode::Left | KeyCode::Char('h') => {
+                self.stop_live();
                 // An action without fields has no form to go back to.
                 self.screen = if self.values.is_empty() { Screen::Actions } else { Screen::Form };
             }
-            KeyCode::Down | KeyCode::Char('j') => self.scroll = (self.scroll + 1).min(last),
-            KeyCode::Up | KeyCode::Char('k') => self.scroll = self.scroll.saturating_sub(1),
-            KeyCode::PageDown | KeyCode::Char(' ') => self.scroll = (self.scroll + 10).min(last),
-            KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(10),
-            KeyCode::Home | KeyCode::Char('g') => self.scroll = 0,
-            KeyCode::End | KeyCode::Char('G') => self.scroll = last,
+            KeyCode::Down | KeyCode::Char('j') => scroll_to(self, from + 1),
+            KeyCode::Up | KeyCode::Char('k') => scroll_to(self, from.saturating_sub(1)),
+            KeyCode::PageDown | KeyCode::Char(' ') => scroll_to(self, from + 10),
+            KeyCode::PageUp => scroll_to(self, from.saturating_sub(10)),
+            KeyCode::Home | KeyCode::Char('g') => scroll_to(self, 0),
+            // While the action runs, the end means "keep showing new lines".
+            KeyCode::End | KeyCode::Char('G') if self.live.is_some() => self.follow = true,
+            KeyCode::End | KeyCode::Char('G') => scroll_to(self, last),
             _ => {}
         }
     }
@@ -302,6 +423,9 @@ impl App {
                 ("esc", "Back"),
                 ("ctrl-c", "Quit"),
             ],
+            Screen::Output if self.live.is_some() => {
+                &[("↑/↓ j/k", "Scroll"), ("G", "Newest"), ("esc", "Stop, back"), ("q", "Quit")]
+            }
             Screen::Output => &[("↑/↓ j/k", "Scroll"), ("pgup/pgdn", "Page"), ("esc", "Back"), ("q", "Quit")],
         }
     }
@@ -512,8 +636,13 @@ fn draw_form(f: &mut Frame, app: &App, area: Rect) {
 }
 
 fn draw_output(f: &mut Frame, app: &App, area: Rect) {
-    let (name, color) = if app.ok { ("output", Color::Green) } else { ("failed", Color::Red) };
-    let lines: Vec<Line> = app.output.iter().skip(app.scroll).map(|l| Line::raw(format!(" {l}"))).collect();
+    let (name, color) = match (&app.live, app.ok) {
+        (Some(_), _) => ("running", ORANGE),
+        (None, true) => ("output", Color::Green),
+        (None, false) => ("failed", Color::Red),
+    };
+    app.view_rows.set(area.height.saturating_sub(2) as usize);
+    let lines: Vec<Line> = app.output.iter().skip(app.first_line()).map(|l| Line::raw(format!(" {l}"))).collect();
     // Wrap so long paths stay readable in a narrow terminal.
     let text = Paragraph::new(lines).wrap(Wrap { trim: false });
     f.render_widget(text.block(panel(name, Some(app.output.len()), color)), area);
@@ -568,7 +697,8 @@ mod tests {
     fn lists_tools_on_start() {
         let app = App::new();
         let text = screen_text(&app);
-        assert!(text.contains("tools[2]"));
+        assert!(text.contains("tools[3]"));
+        assert!(text.contains("dlwatch"));
         assert!(text.contains("auth"));
         assert!(text.contains("zipsort"));
     }
@@ -582,7 +712,7 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.screen, Screen::Form);
         assert_eq!(app.cur_action().name, "pack");
-        assert_eq!(app.values[4], "false", "pack moves files unless dry run is switched on");
+        assert_eq!(app.values[4], "false", "pack copies files unless dry run is switched on");
 
         // Replace the input path with one that does not exist.
         press(&mut app, KeyCode::Backspace);
@@ -622,6 +752,60 @@ mod tests {
         let mut app = App::new();
         app.user = Some("quang".to_string());
         assert!(screen_text(&app).contains("User:    quang"));
+    }
+
+    /// Pump the live action until `want` shows up in its output.
+    fn wait_for(app: &mut App, want: &str) {
+        for _ in 0..200 {
+            app.pump_live();
+            if app.output.iter().any(|l| l.contains(want)) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        panic!("{want:?} never appeared in {:?}", app.output);
+    }
+
+    #[test]
+    fn dlwatch_runs_live_moves_a_new_zip_and_stops_on_esc() {
+        let root = std::env::temp_dir().join(format!("sec-tools-dlwatch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (dir, dest) = (root.join("Downloads"), root.join("test test"));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut app = App::new();
+        press(&mut app, KeyCode::End); // last tool: dlwatch
+        assert_eq!(app.cur_tool().name, "dlwatch");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.screen, Screen::Form);
+        app.values = vec![dir.display().to_string(), dest.display().to_string(), "1".to_string()];
+        press(&mut app, KeyCode::Enter);
+
+        wait_for(&mut app, "Watching");
+        assert!(app.live.is_some());
+        assert!(screen_text(&app).contains("running"));
+        std::fs::write(dir.join("new.zip"), b"zip").unwrap();
+        wait_for(&mut app, "moved new.zip");
+        assert!(dest.join("new.zip").exists() && !dir.join("new.zip").exists());
+
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.screen, Screen::Form);
+        assert!(app.live.is_none(), "leaving the screen stops the watch");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_live_action_that_fails_shows_the_error() {
+        let mut app = App::new();
+        press(&mut app, KeyCode::End);
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Enter);
+        app.values = vec!["/no/such/folder".to_string(), String::new(), "1".to_string()];
+        press(&mut app, KeyCode::Enter);
+        wait_for(&mut app, "Error: not a folder");
+        assert!(app.live.is_none() && !app.ok);
+        assert!(screen_text(&app).contains("failed"));
     }
 
     fn app_with_update() -> App {
