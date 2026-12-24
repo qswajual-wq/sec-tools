@@ -49,8 +49,9 @@ pub fn run_count(inputs: &[PathBuf], out: &mut dyn Write, err: &mut dyn Write) -
 }
 
 /// Copy zip files into batch folders, each holding at most `max` images.
-/// The originals stay where they are.
-pub fn run_pack(a: &PackOpts, out: &mut dyn Write, err: &mut dyn Write) -> Result<()> {
+/// The originals stay where they are. Returns the copies, one list per batch
+/// folder (in a dry run: where they would be).
+pub fn run_pack(a: &PackOpts, out: &mut dyn Write, err: &mut dyn Write) -> Result<Vec<Vec<PathBuf>>> {
     if a.max == 0 {
         bail!("--max must be greater than 0");
     }
@@ -60,6 +61,7 @@ pub fn run_pack(a: &PackOpts, out: &mut dyn Write, err: &mut dyn Write) -> Resul
     }
     let infos = scan_all(&zips, err)?;
     let bins = pack(&infos, a.max);
+    let mut batches = Vec::with_capacity(bins.len());
 
     for (i, b) in bins.iter().enumerate() {
         let name = format!("{}_{:03}", a.prefix, i + 1);
@@ -71,15 +73,20 @@ pub fn run_pack(a: &PackOpts, out: &mut dyn Write, err: &mut dyn Write) -> Resul
         }
         if !a.dry_run {
             fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
-            for z in &b.items {
-                let file_name = z.path.file_name().context("zip has no file name")?;
-                let dest = dir.join(file_name);
+        }
+        let mut copies = Vec::with_capacity(b.items.len());
+        for z in &b.items {
+            let file_name = z.path.file_name().context("zip has no file name")?;
+            let dest = dir.join(file_name);
+            if !a.dry_run {
                 if dest.exists() {
                     bail!("destination already exists: {}", dest.display());
                 }
                 copy_file(&z.path, &dest)?;
             }
+            copies.push(dest);
         }
+        batches.push(copies);
     }
 
     let total: usize = infos.iter().map(|z| z.images).sum();
@@ -93,7 +100,7 @@ pub fn run_pack(a: &PackOpts, out: &mut dyn Write, err: &mut dyn Write) -> Resul
         a.max,
         if a.dry_run { "  [dry run, nothing copied]" } else { "" }
     )?;
-    Ok(())
+    Ok(batches)
 }
 
 /// Expand inputs: a directory contributes every *.zip directly inside it,

@@ -1,0 +1,11 @@
+[package]
+name = "ichigo"
+version = "0.1.0"
+edition = "2021"
+description = "Upload zip files to ichigo.moe for translation, one after the other"
+license = "MIT"
+repository = "https://github.com/qswajual-wq/sec-tools"
+
+[dependencies]
+anyhow = "1"
+serde_json = "1"

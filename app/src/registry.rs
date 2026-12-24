@@ -5,7 +5,8 @@
 //! the input form from these descriptions.
 
 use anyhow::{bail, Context, Result};
-use std::io::Write;
+use std::cell::RefCell;
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -44,6 +45,8 @@ pub struct Field {
 #[derive(PartialEq, Clone, Copy)]
 pub enum Kind {
     Text,
+    /// Text that is not shown while it is typed or pasted.
+    Secret,
     Toggle,
 }
 
@@ -56,7 +59,45 @@ pub fn tools() -> &'static [Tool] {
     TOOLS
 }
 
-static TOOLS: &[Tool] = &[ZIPSORT, AUTH, DLWATCH];
+static TOOLS: &[Tool] = &[ZIPSORT, AUTH, ICHIGO, DLWATCH];
+
+const ICHIGO: Tool = Tool {
+    name: "ichigo",
+    desc: "Upload zips to ichigo.moe for translation, one at a time",
+    actions: &[Action {
+        name: "upload",
+        desc: "Upload the zips of a folder (and of its batch folders); stops when you leave",
+        fields: &[
+            Field {
+                label: "Input",
+                help: "A zip, a batch folder, or the folder holding the batch folders. Uploaded zips are skipped",
+                kind: Kind::Text,
+                default: "./sorted",
+            },
+            COOKIE,
+            LANG,
+        ],
+        run: Run::Live(|v, out, stop| {
+            let opts = ichigo::UploadOpts::new(&v[1], &v[2])?;
+            let zips = ichigo::collect(&[path(&v[0], "Input")?])?;
+            ichigo::run_upload(&zips, &opts, out, stop)
+        }),
+    }],
+};
+
+const COOKIE: Field = Field {
+    label: "Access cookie",
+    help: "Paste the access_cookie value of your ichigo.moe login. Hidden, used for this run only",
+    kind: Kind::Secret,
+    default: "",
+};
+
+const LANG: Field = Field {
+    label: "Language",
+    help: "Language the site translates into, as a code: vi, en, ...",
+    kind: Kind::Text,
+    default: ichigo::DEFAULT_LANG,
+};
 
 const DLWATCH: Tool = Tool {
     name: "dlwatch",
@@ -160,7 +201,7 @@ const ZIPSORT: Tool = Tool {
         },
         Action {
             name: "pack",
-            desc: "Copy zips into batch folders with an image cap per folder",
+            desc: "Copy zips into capped batch folders, then upload them to ichigo.moe",
             fields: &[
                 INPUT,
                 Field {
@@ -187,18 +228,31 @@ const ZIPSORT: Tool = Tool {
                     kind: Kind::Toggle,
                     default: "false",
                 },
+                Field {
+                    help: "Paste the access_cookie value of your ichigo.moe login to upload after copying. Empty: copy only",
+                    ..COOKIE
+                },
+                LANG,
             ],
-            run: Run::Once(|v| {
-                capture(|out, err| {
-                    let opts = zipsort::PackOpts {
-                        inputs: vec![path(&v[0], "Input")?],
-                        out: path(&v[1], "Output")?,
-                        max: v[2].trim().parse().context("Max images must be a whole number")?,
-                        prefix: v[3].trim().to_string(),
-                        dry_run: v[4] == "true",
-                    };
-                    zipsort::run_pack(&opts, out, err)
-                })
+            run: Run::Live(|v, out, stop| {
+                let opts = zipsort::PackOpts {
+                    inputs: vec![path(&v[0], "Input")?],
+                    out: path(&v[1], "Output")?,
+                    max: v[2].trim().parse().context("Max images must be a whole number")?,
+                    prefix: v[3].trim().to_string(),
+                    dry_run: v[4] == "true",
+                };
+                // Checked before anything is copied.
+                let upload = match v[5].trim() {
+                    "" => None,
+                    cookie => Some(ichigo::UploadOpts::new(cookie, &v[6])?),
+                };
+                let shared = RefCell::new(out);
+                crate::pack::run(&opts, upload.as_ref(), &mut Shared(&shared), &mut Shared(&shared), stop)?;
+                if upload.is_none() {
+                    writeln!(shared.borrow_mut(), "\nNo access cookie given: nothing uploaded.")?;
+                }
+                Ok(())
             }),
         },
     ],
@@ -221,6 +275,19 @@ fn capture(f: impl FnOnce(&mut dyn Write, &mut dyn Write) -> Result<()>) -> Outc
         text.push_str(&format!("Error: {e:#}\n"));
     }
     Outcome { text, ok: res.is_ok() }
+}
+
+/// Sends warnings and results to the same place, in the order they happen.
+struct Shared<'a, 'b>(&'a RefCell<&'b mut dyn Write>);
+
+impl Write for Shared<'_, '_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.borrow_mut().write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.borrow_mut().flush()
+    }
 }
 
 /// Like `path`, but empty text means "use the default".

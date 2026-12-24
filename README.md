@@ -12,6 +12,7 @@ chọn hành động, điền tham số rồi nhấn Enter để chạy.
 | `↑` `↓` / `j` `k` | Di chuyển |
 | `Enter` | Chọn / chạy |
 | `Tab` | Sang ô nhập kế tiếp (trong form) |
+| Dán (`Ctrl-Shift-V`) | Dán vào ô đang nhập (trong form) |
 | `Space` | Bật/tắt ô dạng công tắc (trong form) |
 | `Esc` | Quay lại |
 | `q` / `Ctrl-C` | Thoát (trong form chỉ `Ctrl-C`, vì `q` là ký tự nhập) |
@@ -68,6 +69,69 @@ một folder và in cảnh báo (tool không tách nội dung zip).
 Ảnh được nhận diện theo đuôi file: jpg, jpeg, png, gif, bmp, webp, tif, tiff,
 heic, heif, avif, svg (không phân biệt hoa thường). Bỏ qua `__MACOSX/` và
 file `._*`.
+
+### Upload sau khi copy
+
+`pack` có thể upload luôn các zip vừa copy lên [ichigo.moe](https://ichigo.moe)
+để dịch (xem [Tool: ichigo](#tool-ichigo)), lần lượt từng batch, từng zip.
+
+- Trong giao diện terminal: form `pack` có ô **Access cookie**. Dán giá trị
+  `access_cookie` của phiên đăng nhập ichigo.moe vào đó (ô này che nội dung, chỉ
+  hiện số ký tự). Để trống thì `pack` chỉ copy, không upload. Ô **Language** là
+  ngôn ngữ đích, mặc định `vi`.
+- Dòng lệnh: thêm `--upload` (và `--lang en` nếu cần). Cookie lấy từ biến môi
+  trường `ICHIGO_ACCESS_COOKIE`, không có thì tool hỏi.
+
+```sh
+sec-tools zipsort pack ./zips --out ./sorted --upload
+```
+
+Cookie được kiểm tra trước khi copy: dán sai thì tool báo lỗi ngay, chưa copy gì.
+Bật "Dry run" thì không upload.
+
+## Tool: ichigo
+
+Upload file zip lên ichigo.moe để dịch, theo đúng cách trang upload của họ làm:
+gửi file theo từng khúc, rồi chờ dịch xong mới gửi file kế tiếp.
+
+```sh
+# Upload mọi zip trong ./sorted và trong các folder batch_* bên trong
+sec-tools ichigo upload ./sorted
+
+# Chỉ một batch, dịch sang tiếng Anh
+sec-tools ichigo upload ./sorted/batch_002 --lang en
+```
+
+Lấy cookie: đăng nhập ichigo.moe trên trình duyệt, mở DevTools (F12) > Storage
+(Firefox) hoặc Application (Chrome) > Cookies > `https://ichigo.moe`, copy giá
+trị của `access_cookie`. Dán nguyên dòng `Cookie: ...` hay `access_cookie=...`
+cũng được, tool tự tách. Cookie này có hạn (khoảng 30 ngày); hết hạn thì đăng
+nhập lại và copy cái mới.
+
+Cookie chỉ dùng cho lần chạy đó: không lưu ra đĩa, không hiện trên màn hình,
+không xuất hiện trong danh sách tiến trình. Nó là chìa khoá vào tài khoản của
+bạn, đừng dán vào chỗ nào khác.
+
+Trong lúc chạy, mỗi zip in tiến độ upload, trạng thái dịch và mã job. File đã dịch
+tải về từ trang upload của ichigo.moe (mục lịch sử); tool này không tải về.
+
+- **Chạy lại không upload trùng.** Mỗi folder có file `.ichigo-uploaded` ghi các
+  zip đã upload xong. Lần sau các zip đó được bỏ qua. Muốn upload lại thì xoá
+  dòng tương ứng (hoặc cả file).
+- **Hết lượt / bị giới hạn.** Khi trang báo đã tới giới hạn upload, tool dừng và
+  in còn khoảng bao nhiêu phút. Chờ rồi chạy `sec-tools ichigo upload ./sorted`
+  để upload tiếp phần còn lại.
+- **Tài khoản đang bận.** Nếu tài khoản đang có file khác được xử lý (ví dụ bạn
+  đang upload trên trình duyệt), tool chờ rồi tự thử lại.
+- **Một zip bị từ chối** (không có ảnh, zip hỏng, có mật khẩu, quá ~350 MB): tool
+  ghi lý do rồi chuyển sang zip kế tiếp.
+- **Dừng giữa chừng**: `Esc` trong giao diện, `Ctrl-C` ở dòng lệnh. Zip đang dịch
+  dở vẫn tiếp tục trên server và đã được ghi là đã upload.
+
+Cần `curl` trên máy. Tool này dùng các địa chỉ mà trang upload của ichigo.moe
+đang dùng, không phải API công bố chính thức: nếu trang đổi cách làm thì tool
+phải sửa theo, và việc dùng công cụ tự động là trách nhiệm của bạn với điều khoản
+của trang.
 
 ## Tool: dlwatch
 

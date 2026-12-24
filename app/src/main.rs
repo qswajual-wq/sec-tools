@@ -1,3 +1,4 @@
+mod pack;
 mod registry;
 mod tui;
 mod update;
@@ -41,6 +42,26 @@ enum Cmd {
     Auth {
         #[command(subcommand)]
         cmd: AuthCmd,
+    },
+    /// Upload zip files to ichigo.moe for translation
+    Ichigo {
+        #[command(subcommand)]
+        cmd: IchigoCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum IchigoCmd {
+    /// Upload zips one at a time, waiting for each translation. The access
+    /// cookie is read from $ICHIGO_ACCESS_COOKIE, or asked for
+    Upload {
+        /// Zip files, batch folders, or a folder holding batch folders.
+        /// Zips uploaded by an earlier run are skipped
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Language to translate into
+        #[arg(long, default_value = ichigo::DEFAULT_LANG)]
+        lang: String,
     },
 }
 
@@ -92,8 +113,35 @@ enum ZipsortCmd {
         /// Only print the plan, do not copy anything
         #[arg(long)]
         dry_run: bool,
+        /// Upload the copies to ichigo.moe afterwards. The access cookie is
+        /// read from $ICHIGO_ACCESS_COOKIE, or asked for
+        #[arg(long)]
+        upload: bool,
+        /// Language to translate into, with --upload
+        #[arg(long, default_value = ichigo::DEFAULT_LANG)]
+        lang: String,
     },
 }
+
+/// The access cookie for ichigo.moe: from the environment, else typed in.
+fn ask_cookie(lang: &str) -> Result<ichigo::UploadOpts> {
+    use io::Write;
+    let cookie = match std::env::var(ichigo::COOKIE_ENV) {
+        Ok(value) if !value.trim().is_empty() => value,
+        _ => {
+            let mut err = io::stderr();
+            write!(err, "Access cookie (access_cookie of your ichigo.moe login): ")?;
+            err.flush()?;
+            let mut line = String::new();
+            io::stdin().read_line(&mut line)?;
+            line
+        }
+    };
+    ichigo::UploadOpts::new(&cookie, lang)
+}
+
+/// Stop flag that is never set: on the command line, Ctrl-C ends a tool.
+static NEVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -107,17 +155,26 @@ fn main() -> Result<()> {
         }
         Some(Cmd::Zipsort { cmd }) => match cmd {
             ZipsortCmd::Count { inputs } => zipsort::run_count(&inputs, &mut out, &mut err),
-            ZipsortCmd::Pack { inputs, out: dest, max, prefix, dry_run } => zipsort::run_pack(
-                &zipsort::PackOpts { inputs, out: dest, max, prefix, dry_run },
-                &mut out,
-                &mut err,
-            ),
+            ZipsortCmd::Pack { inputs, out: dest, max, prefix, dry_run, upload, lang } => {
+                // Asked before anything is copied.
+                let upload = if upload { Some(ask_cookie(&lang)?) } else { None };
+                pack::run(
+                    &zipsort::PackOpts { inputs, out: dest, max, prefix, dry_run },
+                    upload.as_ref(),
+                    &mut out,
+                    &mut err,
+                    &NEVER,
+                )
+            }
         },
+        Some(Cmd::Ichigo { cmd: IchigoCmd::Upload { inputs, lang } }) => {
+            let opts = ask_cookie(&lang)?;
+            ichigo::run_upload(&ichigo::collect(&inputs)?, &opts, &mut out, &NEVER)
+        }
         Some(Cmd::Dlwatch { dir, to, interval }) => dlwatch::run_watch(
             &dlwatch::WatchOpts { dir, dest: to, interval: Duration::from_secs(interval.max(1)) },
             &mut out,
-            // Never set: on the command line the watch ends with Ctrl-C.
-            &std::sync::atomic::AtomicBool::new(false),
+            &NEVER,
         ),
         Some(Cmd::Auth { cmd }) => match cmd {
             AuthCmd::Login { paste: true, .. } => {

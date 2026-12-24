@@ -3,7 +3,9 @@
 use crate::registry::{self, Action, Kind, Run, Tool};
 use crate::update;
 use anyhow::Result;
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{
+    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
+};
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -37,7 +39,11 @@ pub fn run() -> Result<()> {
     // Before the UI takes over the terminal, so the login link stays visible.
     ensure_login(&mut app);
     let mut term = ratatui::init();
+    // Pasted text then arrives in one piece, and a line break in it cannot
+    // start the action. Terminals without this deliver a paste as key presses.
+    let _ = ratatui::crossterm::execute!(io::stdout(), EnableBracketedPaste);
     let res = event_loop(&mut term, &mut app);
+    let _ = ratatui::crossterm::execute!(io::stdout(), DisableBracketedPaste);
     ratatui::restore();
     res?;
     // Update only after the terminal is back to normal, so progress is visible.
@@ -85,10 +91,10 @@ fn event_loop(term: &mut DefaultTerminal, app: &mut App) -> Result<()> {
         term.draw(|f| draw(f, app))?;
         // Wake up regularly so the update notice can appear without a keypress.
         if event::poll(Duration::from_millis(200))? {
-            if let Event::Key(key) = event::read()? {
-                if key.kind == KeyEventKind::Press {
-                    app.on_key(key);
-                }
+            match event::read()? {
+                Event::Key(key) if key.kind == KeyEventKind::Press => app.on_key(key),
+                Event::Paste(text) => app.on_paste(&text),
+                _ => {}
             }
         }
         app.pump_live();
@@ -364,6 +370,16 @@ impl App {
         self.screen = Screen::Output;
     }
 
+    /// Pasted text goes into the field being edited; anything else ignores it.
+    fn on_paste(&mut self, text: &str) {
+        if self.update_popup || self.screen != Screen::Form {
+            return;
+        }
+        if self.cur_action().fields[self.field].kind != Kind::Toggle {
+            self.values[self.field].extend(text.chars().filter(|c| !c.is_control()));
+        }
+    }
+
     fn on_form_key(&mut self, key: KeyEvent) {
         let fields = self.cur_action().fields;
         let len = fields.len();
@@ -613,15 +629,22 @@ fn draw_form(f: &mut Frame, app: &App, area: Rect) {
         };
         let mut spans = vec![
             Span::styled(if selected { " > " } else { "   " }, label_style),
-            Span::styled(format!("{:<12}", field.label), label_style),
+            Span::styled(format!("{:<15}", field.label), label_style),
         ];
         match field.kind {
             Kind::Toggle => {
                 let on = app.values[i] == "true";
                 spans.push(Span::raw(if on { "[x] on" } else { "[ ] off" }));
             }
-            Kind::Text => {
-                spans.push(Span::raw(app.values[i].clone()));
+            Kind::Text | Kind::Secret => {
+                let value = &app.values[i];
+                spans.push(Span::raw(match field.kind {
+                    // Never on screen: only how much was entered.
+                    Kind::Secret if !value.is_empty() => {
+                        format!("{} ({} characters)", "•".repeat(value.chars().count().min(16)), value.chars().count())
+                    }
+                    _ => value.clone(),
+                }));
                 if selected {
                     spans.push(Span::styled(" ", Style::new().bg(Color::White)));
                 }
@@ -697,8 +720,9 @@ mod tests {
     fn lists_tools_on_start() {
         let app = App::new();
         let text = screen_text(&app);
-        assert!(text.contains("tools[3]"));
+        assert!(text.contains("tools[4]"));
         assert!(text.contains("dlwatch"));
+        assert!(text.contains("ichigo"));
         assert!(text.contains("auth"));
         assert!(text.contains("zipsort"));
     }
@@ -722,6 +746,7 @@ mod tests {
         assert_eq!(app.values[0], "/no/such/dir");
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.screen, Screen::Output);
+        wait_done(&mut app);
         assert!(!app.ok);
         let text = screen_text(&app);
         assert!(text.contains("Error: not found: /no/such/dir"));
@@ -752,6 +777,86 @@ mod tests {
         let mut app = App::new();
         app.user = Some("quang".to_string());
         assert!(screen_text(&app).contains("User:    quang"));
+    }
+
+    /// Pump the live action until it has ended.
+    fn wait_done(app: &mut App) {
+        for _ in 0..200 {
+            app.pump_live();
+            if app.live.is_none() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        panic!("the action never ended: {:?}", app.output);
+    }
+
+    /// Open the form of `zipsort pack`.
+    fn pack_form() -> App {
+        let mut app = App::new();
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!((app.cur_action().name, app.screen), ("pack", Screen::Form));
+        app
+    }
+
+    #[test]
+    fn pack_copies_and_says_so_when_no_cookie_was_given() {
+        let root = std::env::temp_dir().join(format!("sec-tools-pack-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("in")).unwrap();
+        // An empty but valid zip: just the end-of-archive record.
+        let mut empty_zip = b"PK\x05\x06".to_vec();
+        empty_zip.resize(22, 0);
+        std::fs::write(root.join("in/a.zip"), empty_zip).unwrap();
+
+        let mut app = pack_form();
+        app.values[0] = root.join("in").display().to_string();
+        app.values[1] = root.join("out").display().to_string();
+        press(&mut app, KeyCode::Enter);
+        wait_done(&mut app);
+        assert!(app.ok, "{:?}", app.output);
+        assert!(root.join("out/batch_001/a.zip").exists());
+        assert!(app.output.iter().any(|l| l.contains("No access cookie given: nothing uploaded.")), "{:?}", app.output);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_bad_cookie_is_refused_before_anything_is_copied() {
+        let root = std::env::temp_dir().join(format!("sec-tools-badcookie-{}", std::process::id()));
+        let mut app = pack_form();
+        app.values[1] = root.join("out").display().to_string();
+        app.values[5] = "not-a-cookie".to_string();
+        press(&mut app, KeyCode::Enter);
+        wait_done(&mut app);
+        assert!(!app.ok);
+        assert!(app.output.iter().any(|l| l.contains("does not look like the access_cookie value")), "{:?}", app.output);
+        assert!(!root.exists(), "nothing was created");
+    }
+
+    #[test]
+    fn the_cookie_is_pasted_in_one_piece_and_never_shown() {
+        let mut app = pack_form();
+        for _ in 0..5 {
+            press(&mut app, KeyCode::Down);
+        }
+        assert_eq!(app.cur_action().fields[app.field].label, "Access cookie");
+        app.on_paste("eyJhbGci.eyJzdWIi.c2lnbmF0dXJl\n");
+        assert_eq!(app.values[5], "eyJhbGci.eyJzdWIi.c2lnbmF0dXJl", "the line break of a paste is dropped");
+        assert_eq!(app.screen, Screen::Form, "a paste never starts the action");
+        let text = screen_text(&app);
+        assert!(text.contains("Access cookie"));
+        assert!(text.contains("(30 characters)"), "{text}");
+        assert!(!text.contains("eyJ"), "the value itself stays off the screen");
+
+        // On a toggle or outside a form a paste does nothing.
+        press(&mut app, KeyCode::Up);
+        app.on_paste("true");
+        assert_eq!(app.values[4], "false");
+        press(&mut app, KeyCode::Esc);
+        app.on_paste("x");
+        assert_eq!(app.screen, Screen::Actions);
     }
 
     /// Pump the live action until `want` shows up in its output.
@@ -885,11 +990,10 @@ mod tests {
 
     #[test]
     fn space_toggles_dry_run() {
-        let mut app = App::new();
-        press(&mut app, KeyCode::Enter);
-        press(&mut app, KeyCode::Down);
-        press(&mut app, KeyCode::Enter);
-        press(&mut app, KeyCode::Up); // wraps to the last field: Dry run
+        let mut app = pack_form();
+        for _ in 0..4 {
+            press(&mut app, KeyCode::Down);
+        }
         press(&mut app, KeyCode::Char(' '));
         assert_eq!(app.values[4], "true");
     }
