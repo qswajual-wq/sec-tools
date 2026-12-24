@@ -1,0 +1,53 @@
+# Builds both macOS binaries on one Apple Silicon runner and attaches them to
+# the release. Called by release.yml, which retries on another runner image
+# when a hosted macOS runner never picks the job up.
+name: macos-build
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        required: true
+        type: string
+      tag:
+        required: true
+        type: string
+
+jobs:
+  build:
+    name: macOS on ${{ inputs.runner }}
+    runs-on: ${{ inputs.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      # Apple Silicon first: it is published before the Intel build starts.
+      - name: Build Apple Silicon
+        run: |
+          cargo build --release --locked -p sec-tools --target aarch64-apple-darwin
+          tar -czf sec-tools-aarch64-apple-darwin.tar.gz -C target/aarch64-apple-darwin/release sec-tools
+      - name: Publish Apple Silicon
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          files: sec-tools-aarch64-apple-darwin.tar.gz
+
+      # Intel is cross-compiled here; GitHub no longer offers the macos-13
+      # Intel runners. Best effort: a failure does not fail the release.
+      - name: Build Intel
+        id: intel
+        continue-on-error: true
+        run: |
+          cargo build --release --locked -p sec-tools --target x86_64-apple-darwin
+          tar -czf sec-tools-x86_64-apple-darwin.tar.gz -C target/x86_64-apple-darwin/release sec-tools
+      - name: Publish Intel
+        if: steps.intel.outcome == 'success'
+        continue-on-error: true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          files: sec-tools-x86_64-apple-darwin.tar.gz

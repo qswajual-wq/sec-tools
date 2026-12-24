@@ -3,9 +3,18 @@ name: release
 on:
   push:
     tags: ["v*"]
+  # Rebuild the binaries of an existing tag, e.g. after a runner outage.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build, e.g. v0.1.6"
+        required: true
 
 permissions:
   contents: write
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   build:
@@ -17,11 +26,11 @@ jobs:
         include:
           - { os: ubuntu-latest,     target: x86_64-unknown-linux-musl }
           - { os: ubuntu-24.04-arm,  target: aarch64-unknown-linux-musl }
-          - { os: macos-13,          target: x86_64-apple-darwin }
-          - { os: macos-latest,      target: aarch64-apple-darwin }
           - { os: windows-latest,    target: x86_64-pc-windows-msvc, ext: .exe }
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -41,6 +50,31 @@ jobs:
         run: Compress-Archive -Path target/${{ matrix.target }}/release/sec-tools.exe -DestinationPath sec-tools-${{ matrix.target }}.zip
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ env.TAG }}
           files: |
             sec-tools-${{ matrix.target }}.tar.gz
             sec-tools-${{ matrix.target }}.zip
+
+  # Hosted macOS runners sometimes never pick a job up and it is cancelled
+  # after 15 minutes in the queue. Each retry asks for a different runner image.
+  macos:
+    uses: ./.github/workflows/macos-build.yml
+    with:
+      runner: macos-latest
+      tag: ${{ inputs.tag || github.ref_name }}
+
+  macos-retry-1:
+    needs: macos
+    if: ${{ always() && needs.macos.result != 'success' }}
+    uses: ./.github/workflows/macos-build.yml
+    with:
+      runner: macos-14
+      tag: ${{ inputs.tag || github.ref_name }}
+
+  macos-retry-2:
+    needs: [macos, macos-retry-1]
+    if: ${{ always() && needs.macos.result != 'success' && needs.macos-retry-1.result != 'success' }}
+    uses: ./.github/workflows/macos-build.yml
+    with:
+      runner: macos-15
+      tag: ${{ inputs.tag || github.ref_name }}
