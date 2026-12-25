@@ -46,12 +46,14 @@ Dòng `Dir:` ở góc trên là thư mục app đang đứng: các đường d�
 ở danh sách tool hoặc action để đổi. Màn hình chia hai bên:
 
 - **Bên phải: duyệt thư mục.** `Enter` mở thư mục con, `←`/`h`/`Backspace` lên
-  thư mục cha. Chọn thư mục đang đứng bằng `Enter` ở dòng `./`, hoặc `Space` để
-  chọn ngay thư mục đang tô sáng mà không cần mở. `.` bật/tắt thư mục ẩn. Dán một
+  thư mục cha. Chuyển tới thư mục đang đứng bằng `Enter` ở dòng `./`, hoặc `Space`
+  để chuyển ngay tới thư mục đang tô sáng mà không cần mở. `s` chỉ **lưu** thư mục
+  đang tô sáng vào danh sách bên trái, không chuyển và không đóng màn hình: lưu
+  được nhiều thư mục liền một lúc. `.` bật/tắt thư mục ẩn. Dán một
   đường dẫn (`Ctrl-Shift-V`, nhận cả `~`) để nhảy thẳng tới đó. Trên Windows, đi
   lên từ `C:\` sẽ ra danh sách ổ đĩa.
-- **Bên trái: thư mục đã lưu.** Mỗi thư mục đã chọn được lưu lại, mới dùng nhất
-  nằm trên cùng (tối đa 20). `Enter` để chuyển tới, `d` (hoặc `Delete`) để xoá
+- **Bên trái: thư mục đã lưu.** Thư mục đã chuyển tới hoặc đã lưu bằng `s` đều nằm
+  ở đây, mới nhất trên cùng (tối đa 50). `Enter` để chuyển tới, `d` (hoặc `Delete`) để xoá
   khỏi danh sách; thư mục thật không bị đụng tới. Thư mục không còn tồn tại hiện
   chữ `(gone)`. Dấu `*` là thư mục đang đứng.
 

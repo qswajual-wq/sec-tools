@@ -488,11 +488,11 @@ impl App {
                 ("esc", "Back"),
             ],
             Screen::Dir => &[
-                ("enter", "Open / pick ."),
-                ("space", "Pick this"),
+                ("enter", "Open / go to ./"),
+                ("space", "Go there"),
+                ("s", "Save, stay here"),
                 ("←/h bksp", "Parent folder"),
-                ("tab", "Saved"),
-                ("esc", "Back"),
+                ("tab/esc", "Saved / Back"),
             ],
             Screen::Form => &[
                 ("↑/↓ tab", "Next field"),
@@ -692,7 +692,7 @@ fn draw_dir(f: &mut Frame, p: &Picker, area: Rect) {
         let text = Paragraph::new(vec![
             Line::raw(""),
             Line::styled(" No saved folders yet.", Style::new().fg(DIM)),
-            Line::styled(" Pick a folder on the right: it is kept here.", Style::new().fg(DIM)),
+            Line::styled(" Press s on folders on the right to keep them here.", Style::new().fg(DIM)),
         ]);
         f.render_widget(text.wrap(Wrap { trim: false }).block(block), left);
     } else {
@@ -739,7 +739,7 @@ fn draw_dir(f: &mut Frame, p: &Picker, area: Rect) {
             Style::new().fg(DIM),
         ),
         None => Line::styled(
-            " Enter opens a folder, Enter on ./ or Space picks it. Paste a path to jump there.",
+            " Enter opens a folder; Space (or Enter on ./) goes there; s saves it to the list and stays. Paste a path to jump.",
             Style::new().fg(DIM),
         ),
     };

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 const CONFIG_DIR_ENV: &str = "SEC_TOOLS_CONFIG_DIR";
 
 /// Most folders kept; the one used longest ago goes first.
-pub const MAX_SAVED: usize = 20;
+pub const MAX_SAVED: usize = 50;
 
 /// Where the saved folders are kept.
 pub fn file() -> Result<PathBuf> {
@@ -276,19 +276,41 @@ impl Picker {
                 }
             }
             // Pick the highlighted folder without opening it.
-            KeyCode::Char(' ') => match self.rows.get(self.row).cloned() {
-                Some(Row::Here) => return self.choose_here(),
-                Some(Row::Up) => {
-                    if let Some(Some(up)) = self.at.as_deref().and_then(parent) {
-                        return self.choose(&up);
-                    }
+            KeyCode::Char(' ') => {
+                if let Some(dir) = self.highlighted() {
+                    return self.choose(&dir);
                 }
-                Some(Row::Dir { path, .. }) => return self.choose(&path),
-                None => {}
-            },
+            }
+            // Save it for later and stay: several folders can be saved in a row.
+            KeyCode::Char('s') => self.save_highlighted(),
             _ => {}
         }
         Done::Stay
+    }
+
+    /// The folder the highlighted row stands for.
+    fn highlighted(&self) -> Option<PathBuf> {
+        match self.rows.get(self.row)? {
+            Row::Here => self.at.clone(),
+            Row::Up => self.at.as_deref().and_then(parent).flatten(),
+            Row::Dir { path, .. } => Some(path.clone()),
+        }
+    }
+
+    /// Put the highlighted folder at the top of the saved list, without going there.
+    fn save_highlighted(&mut self) {
+        let Some(dir) = self.highlighted() else { return };
+        remember(&mut self.saved, &dir);
+        self.saved_sel = 0;
+        match self.store() {
+            Ok(()) => {
+                self.note = Some(Note {
+                    text: format!("Saved {} ({} saved). Tab shows the list.", dir.display(), self.saved.len()),
+                    error: false,
+                })
+            }
+            Err(e) => self.fail(format!("{e:#}")),
+        }
     }
 
     fn choose_here(&mut self) -> Done {
@@ -426,6 +448,31 @@ mod tests {
         };
         assert_eq!(names(false), [".", "..", "Alpha", "beta"]);
         assert_eq!(names(true), [".", "..", ".git", "Alpha", "beta"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn s_saves_several_folders_without_going_there() {
+        let dir = temp("save");
+        for d in ["a", "b"] {
+            fs::create_dir(dir.join(d)).unwrap();
+        }
+        let file = dir.join("conf/saved-dirs");
+        let mut p = Picker::new(Some(file.clone()));
+        p.jump(&dir.display().to_string());
+        let key = |code| KeyEvent::new(code, ratatui::crossterm::event::KeyModifiers::NONE);
+        // ./, ../, a, b
+        for code in [KeyCode::Down, KeyCode::Down, KeyCode::Char('s'), KeyCode::Down, KeyCode::Char('s')] {
+            assert_eq!(p.on_key(key(code)), Done::Stay, "s never leaves the screen nor changes the folder");
+        }
+        assert_eq!(load_from(&file), [dir.join("b"), dir.join("a")]);
+        assert_eq!(p.saved, load_from(&file), "the list on screen is the one on disk");
+        assert!(p.note.as_ref().is_some_and(|n| !n.error && n.text.contains("2 saved")));
+
+        // s on ./ saves the folder being browsed.
+        p.on_key(key(KeyCode::Home));
+        p.on_key(key(KeyCode::Char('s')));
+        assert_eq!(load_from(&file)[0], dir);
         let _ = fs::remove_dir_all(&dir);
     }
 
