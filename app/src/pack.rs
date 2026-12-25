@@ -1,4 +1,4 @@
-//! `zipsort pack`, optionally followed by uploading the copies to ichigo.moe.
+//! `manga pack`, optionally followed by uploading the copies to ichigo.moe.
 
 use anyhow::Result;
 use std::io::Write;

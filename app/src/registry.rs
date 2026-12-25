@@ -79,46 +79,12 @@ pub fn tools() -> &'static [Tool] {
     TOOLS
 }
 
-static TOOLS: &[Tool] = &[ZIPSORT, AUTH, ICHIGO, ZIPSPLIT, DLWATCH];
+static TOOLS: &[Tool] = &[MANGA, AUTH];
 
-const ICHIGO: Tool = Tool {
-    name: "ichigo",
-    desc: "Upload zips to ichigo.moe for translation, one at a time",
-    actions: &[
-        Action {
-            name: "upload",
-            desc: "Upload the zips of a folder (and of its batch folders); stops when you leave",
-            fields: &[
-                COOKIE,
-                Field {
-                    label: "Input",
-                    help: "A zip, a batch folder, or the folder holding the batch folders. Uploaded zips are skipped",
-                    kind: Kind::FolderOrZip,
-                    default: "./sorted",
-                    saved: None,
-                },
-                LANG,
-                WAIT,
-            ],
-            run: Run::Live(|v, out, stop| {
-                let opts = upload_opts(&v[0], &v[2], &v[3], out)?;
-                let zips = ichigo::collect(&[path(&v[1], "Input")?])?;
-                ichigo::run_upload(&zips, &opts, out, stop)
-            }),
-        },
-        Action {
-            name: "forget",
-            desc: "Remove the saved access cookie from this machine",
-            fields: &[],
-            run: Run::Once(|_| {
-                capture(|out, _| {
-                    ichigo::forget_cookie()?;
-                    writeln!(out, "The saved access cookie is removed.")?;
-                    Ok(())
-                })
-            }),
-        },
-    ],
+const MANGA: Tool = Tool {
+    name: "manga",
+    desc: "Manga zips: count images, pack into batches, split by pages, watch Downloads",
+    actions: &[COUNT, PACK, SPLIT, WATCH],
 };
 
 const COOKIE: Field = Field {
@@ -155,93 +121,85 @@ const LANG: Field = Field {
     saved: None,
 };
 
-const ZIPSPLIT: Tool = Tool {
-    name: "zipsplit",
-    desc: "Split a zip of images into zips of N images each, in page order",
-    actions: &[Action {
-        name: "split",
-        desc: "book.zip -> book_1.zip, book_2.zip, ... each holding book/<images>",
-        fields: &[
-            Field {
-                label: "Input",
-                help: "A zip of images, or a folder: each zip directly inside it is split. The originals stay",
-                kind: Kind::FolderOrZip,
-                default: ".",
-                saved: None,
-            },
-            Field {
-                label: "Output",
-                help: "Folder the parts go into: <name>_1.zip, <name>_2.zip, ...",
-                kind: Kind::Folder,
-                default: "./split",
-                saved: None,
-            },
-            Field {
-                label: "Per zip",
-                help: "Most images in one part; the last part holds what is left",
-                kind: Kind::Text,
-                default: "300",
-                saved: None,
-            },
-            Field {
-                label: "Dry run",
-                help: "Off: write the parts. On: only show which images go into which part",
-                kind: Kind::Toggle,
-                default: "false",
-                saved: None,
-            },
-        ],
-        run: Run::Live(|v, out, stop| {
-            let opts = zipsplit::SplitOpts {
-                inputs: vec![path(&v[0], "Input")?],
-                out: path(&v[1], "Output")?,
-                per_zip: v[2].trim().parse().context("Per zip must be a whole number")?,
-                dry_run: v[3] == "true",
-            };
-            zipsplit::run_split(&opts, out, stop).map(drop)
-        }),
-    }],
+const SPLIT: Action = Action {
+    name: "split",
+    desc: "book.zip -> book_1.zip, book_2.zip, ... each holding book/<images>",
+    fields: &[
+        Field {
+            label: "Input",
+            help: "A zip of images, or a folder: each zip directly inside it is split. The originals stay",
+            kind: Kind::FolderOrZip,
+            default: ".",
+            saved: None,
+        },
+        Field {
+            label: "Output",
+            help: "Folder the parts go into: <name>_1.zip, <name>_2.zip, ...",
+            kind: Kind::Folder,
+            default: "./split",
+            saved: None,
+        },
+        Field {
+            label: "Per zip",
+            help: "Most images in one part; the last part holds what is left",
+            kind: Kind::Text,
+            default: "300",
+            saved: None,
+        },
+        Field {
+            label: "Dry run",
+            help: "Off: write the parts. On: only show which images go into which part",
+            kind: Kind::Toggle,
+            default: "false",
+            saved: None,
+        },
+    ],
+    run: Run::Live(|v, out, stop| {
+        let opts = zipsplit::SplitOpts {
+            inputs: vec![path(&v[0], "Input")?],
+            out: path(&v[1], "Output")?,
+            per_zip: v[2].trim().parse().context("Per zip must be a whole number")?,
+            dry_run: v[3] == "true",
+        };
+        zipsplit::run_split(&opts, out, stop).map(drop)
+    }),
 };
 
-const DLWATCH: Tool = Tool {
-    name: "dlwatch",
-    desc: "Watch Downloads, move new zip/rar files into a folder",
-    actions: &[Action {
-        name: "watch",
-        desc: "Keep watching until you leave this screen",
-        fields: &[
-            Field {
-                label: "Watch",
-                help: "Folder to watch; leave empty for the Downloads folder of this system",
-                kind: Kind::Folder,
-                default: "",
-                saved: None,
-            },
-            Field {
-                label: "Move to",
-                help: "Where new zip/rar files go; leave empty for the current folder (Dir, top left)",
-                kind: Kind::Folder,
-                default: "",
-                saved: None,
-            },
-            Field {
-                label: "Interval",
-                help: "Seconds between two looks at the folder",
-                kind: Kind::Text,
-                default: "2",
-                saved: None,
-            },
-        ],
-        run: Run::Live(|v, out, stop| {
-            let secs: u64 = v[2].trim().parse().context("Interval must be a whole number of seconds")?;
-            let opts = dlwatch::WatchOpts {
-                dir: optional_path(&v[0]),
-                dest: optional_path(&v[1]),
-                interval: Duration::from_secs(secs.max(1)),
-            };
-            dlwatch::run_watch(&opts, out, stop)
-        }),
-    }],
+const WATCH: Action = Action {
+    name: "watch",
+    desc: "Watch Downloads, move new zip/rar files into a folder; stops when you leave",
+    fields: &[
+        Field {
+            label: "Watch",
+            help: "Folder to watch; leave empty for the Downloads folder of this system",
+            kind: Kind::Folder,
+            default: "",
+            saved: None,
+        },
+        Field {
+            label: "Move to",
+            help: "Where new zip/rar files go; leave empty for the current folder (Dir, top left)",
+            kind: Kind::Folder,
+            default: "",
+            saved: None,
+        },
+        Field {
+            label: "Interval",
+            help: "Seconds between two looks at the folder",
+            kind: Kind::Text,
+            default: "2",
+            saved: None,
+        },
+    ],
+    run: Run::Live(|v, out, stop| {
+        let secs: u64 = v[2].trim().parse().context("Interval must be a whole number of seconds")?;
+        let opts = dlwatch::WatchOpts {
+            dir: optional_path(&v[0]),
+            dest: optional_path(&v[1]),
+            interval: Duration::from_secs(secs.max(1)),
+        };
+        dlwatch::run_watch(&opts, out, stop)
+    }),
 };
 
 const AUTH: Tool = Tool {
@@ -296,80 +254,75 @@ const AUTH: Tool = Tool {
     ],
 };
 
-const ZIPSORT: Tool = Tool {
-    name: "zipsort",
-    desc: "Count images in zip files, pack zips into capped folders",
-    actions: &[
-        Action {
-            name: "count",
-            desc: "Print the number of images inside each zip file",
-            fields: &[INPUT],
-            run: Run::Once(|v| {
-                capture(|out, err| zipsort::run_count(&[path(&v[0], "Input")?], out, err))
-            }),
+const COUNT: Action = Action {
+    name: "count",
+    desc: "Print the number of images inside each zip file",
+    fields: &[INPUT],
+    run: Run::Once(|v| {
+        capture(|out, err| zipsort::run_count(&[path(&v[0], "Input")?], out, err))
+    }),
+};
+
+const PACK: Action = Action {
+    name: "pack",
+    desc: "Copy zips into capped batch folders, then upload them to ichigo.moe",
+    fields: &[
+        Field {
+            help: "access_cookie of your ichigo.moe login, to upload after copying. Empty: copy only. Paste replaces it, Backspace clears it",
+            ..COOKIE
         },
-        Action {
-            name: "pack",
-            desc: "Copy zips into capped batch folders, then upload them to ichigo.moe",
-            fields: &[
-                Field {
-                    help: "access_cookie of your ichigo.moe login, to upload after copying. Empty: copy only. Paste replaces it, Backspace clears it",
-                    ..COOKIE
-                },
-                INPUT,
-                Field {
-                    label: "Output",
-                    help: "Destination directory; batch folders are created inside it",
-                    kind: Kind::Folder,
-                    default: "./sorted",
-                    saved: None,
-                },
-                Field {
-                    label: "Max images",
-                    help: "Maximum total images allowed per folder",
-                    kind: Kind::Text,
-                    default: "300",
-                    saved: None,
-                },
-                Field {
-                    label: "Prefix",
-                    help: "Folder names become <prefix>_001, <prefix>_002, ...",
-                    kind: Kind::Text,
-                    default: "batch",
-                    saved: None,
-                },
-                Field {
-                    label: "Dry run",
-                    help: "Off: copy the zip files (originals stay). On: only show the plan",
-                    kind: Kind::Toggle,
-                    default: "false",
-                    saved: None,
-                },
-                LANG,
-                WAIT,
-            ],
-            run: Run::Live(|v, out, stop| {
-                let opts = zipsort::PackOpts {
-                    inputs: vec![path(&v[1], "Input")?],
-                    out: path(&v[2], "Output")?,
-                    max: v[3].trim().parse().context("Max images must be a whole number")?,
-                    prefix: v[4].trim().to_string(),
-                    dry_run: v[5] == "true",
-                };
-                // Checked before anything is copied.
-                let upload = match v[0].trim() {
-                    "" => None,
-                    cookie => Some(upload_opts(cookie, &v[6], &v[7], out)?),
-                };
-                let shared = RefCell::new(out);
-                crate::pack::run(&opts, upload.as_ref(), &mut Shared(&shared), &mut Shared(&shared), stop)?;
-                if upload.is_none() {
-                    writeln!(shared.borrow_mut(), "\nNo access cookie given: nothing uploaded.")?;
-                }
-                Ok(())
-            }),
+        INPUT,
+        Field {
+            label: "Output",
+            help: "Destination directory; batch folders are created inside it",
+            kind: Kind::Folder,
+            default: "./sorted",
+            saved: None,
         },
+        Field {
+            label: "Max images",
+            help: "Maximum total images allowed per folder",
+            kind: Kind::Text,
+            default: "300",
+            saved: None,
+        },
+        Field {
+            label: "Prefix",
+            help: "Folder names become <prefix>_001, <prefix>_002, ...",
+            kind: Kind::Text,
+            default: "batch",
+            saved: None,
+        },
+        Field {
+            label: "Dry run",
+            help: "Off: copy the zip files (originals stay). On: only show the plan",
+            kind: Kind::Toggle,
+            default: "false",
+            saved: None,
+        },
+        LANG,
+        WAIT,
     ],
+    run: Run::Live(|v, out, stop| {
+        let opts = zipsort::PackOpts {
+            inputs: vec![path(&v[1], "Input")?],
+            out: path(&v[2], "Output")?,
+            max: v[3].trim().parse().context("Max images must be a whole number")?,
+            prefix: v[4].trim().to_string(),
+            dry_run: v[5] == "true",
+        };
+        // Checked before anything is copied.
+        let upload = match v[0].trim() {
+            "" => None,
+            cookie => Some(upload_opts(cookie, &v[6], &v[7], out)?),
+        };
+        let shared = RefCell::new(out);
+        crate::pack::run(&opts, upload.as_ref(), &mut Shared(&shared), &mut Shared(&shared), stop)?;
+        if upload.is_none() {
+            writeln!(shared.borrow_mut(), "\nNo access cookie given: nothing uploaded.")?;
+        }
+        Ok(())
+    }),
 };
 
 const INPUT: Field = Field {

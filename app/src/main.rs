@@ -27,71 +27,16 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Count images in zip files and pack the zips into capped folders
-    Zipsort {
+    /// Manga zips: count images, pack into batches, split by pages, watch Downloads
+    Manga {
         #[command(subcommand)]
-        cmd: ZipsortCmd,
-    },
-    /// Split zips of images into zips of at most --per-zip images each, in
-    /// page order: book.zip -> book_1.zip, book_2.zip, ... each holding book/<images>
-    Zipsplit {
-        /// Zip files, or folders whose zip files are all split
-        #[arg(required = true)]
-        inputs: Vec<PathBuf>,
-        /// Folder the parts go into
-        #[arg(short, long, default_value = "split")]
-        out: PathBuf,
-        /// Most images in one part
-        #[arg(short = 'n', long, default_value_t = zipsplit::DEFAULT_PER_ZIP)]
-        per_zip: usize,
-        /// Only print which images go into which part, write nothing
-        #[arg(long)]
-        dry_run: bool,
-    },
-    /// Watch the Downloads folder and move new .zip/.rar files into a folder.
-    /// Runs until stopped with Ctrl-C
-    Dlwatch {
-        /// Folder to watch (default: the Downloads folder of this system)
-        #[arg(long)]
-        dir: Option<PathBuf>,
-        /// Folder the new archives are moved into (default: the current folder)
-        #[arg(long)]
-        to: Option<PathBuf>,
-        /// Seconds between two looks at the folder
-        #[arg(long, default_value_t = 2)]
-        interval: u64,
+        cmd: MangaCmd,
     },
     /// Log in to api-services with a PIN in the browser and keep the token
     Auth {
         #[command(subcommand)]
         cmd: AuthCmd,
     },
-    /// Upload zip files to ichigo.moe for translation
-    Ichigo {
-        #[command(subcommand)]
-        cmd: IchigoCmd,
-    },
-}
-
-#[derive(Subcommand)]
-enum IchigoCmd {
-    /// Upload zips one at a time, waiting for each translation. The access
-    /// cookie is read from $ICHIGO_ACCESS_COOKIE, then the one saved by an
-    /// earlier run, or asked for
-    Upload {
-        /// Zip files, batch folders, or a folder holding batch folders.
-        /// Zips uploaded by an earlier run are skipped
-        #[arg(required = true)]
-        inputs: Vec<PathBuf>,
-        /// Language to translate into
-        #[arg(long, default_value = ichigo::DEFAULT_LANG)]
-        lang: String,
-        /// Minutes to pause after the zips of one folder before the next folder
-        #[arg(long, default_value_t = ichigo::DEFAULT_WAIT_MINUTES)]
-        wait: u64,
-    },
-    /// Remove the saved access cookie from this machine
-    Forget,
 }
 
 #[derive(Subcommand)]
@@ -118,7 +63,7 @@ enum AuthCmd {
 }
 
 #[derive(Subcommand)]
-enum ZipsortCmd {
+enum MangaCmd {
     /// Print the number of images inside each zip file
     Count {
         /// Zip files or directories containing zip files
@@ -153,6 +98,35 @@ enum ZipsortCmd {
         /// With --upload: minutes to pause after one batch before the next
         #[arg(long, default_value_t = ichigo::DEFAULT_WAIT_MINUTES)]
         wait: u64,
+    },
+    /// Split zips of images into zips of at most --per-zip images each, in
+    /// page order: book.zip -> book_1.zip, book_2.zip, ... each holding book/<images>
+    Split {
+        /// Zip files, or folders whose zip files are all split
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Folder the parts go into
+        #[arg(short, long, default_value = "split")]
+        out: PathBuf,
+        /// Most images in one part
+        #[arg(short = 'n', long, default_value_t = zipsplit::DEFAULT_PER_ZIP)]
+        per_zip: usize,
+        /// Only print which images go into which part, write nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Watch the Downloads folder and move new .zip/.rar files into a folder.
+    /// Runs until stopped with Ctrl-C
+    Watch {
+        /// Folder to watch (default: the Downloads folder of this system)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Folder the new archives are moved into (default: the current folder)
+        #[arg(long)]
+        to: Option<PathBuf>,
+        /// Seconds between two looks at the folder
+        #[arg(long, default_value_t = 2)]
+        interval: u64,
     },
 }
 
@@ -194,9 +168,9 @@ fn main() -> Result<()> {
             Cli::command().print_help()?;
             Ok(())
         }
-        Some(Cmd::Zipsort { cmd }) => match cmd {
-            ZipsortCmd::Count { inputs } => zipsort::run_count(&inputs, &mut out, &mut err),
-            ZipsortCmd::Pack { inputs, out: dest, max, prefix, dry_run, upload, lang, wait } => {
+        Some(Cmd::Manga { cmd }) => match cmd {
+            MangaCmd::Count { inputs } => zipsort::run_count(&inputs, &mut out, &mut err),
+            MangaCmd::Pack { inputs, out: dest, max, prefix, dry_run, upload, lang, wait } => {
                 // Asked before anything is copied.
                 let upload = if upload { Some(ask_cookie(&lang, wait)?) } else { None };
                 pack::run(
@@ -207,25 +181,15 @@ fn main() -> Result<()> {
                     &NEVER,
                 )
             }
+            MangaCmd::Split { inputs, out: dest, per_zip, dry_run } => {
+                zipsplit::run_split(&zipsplit::SplitOpts { inputs, out: dest, per_zip, dry_run }, &mut out, &NEVER).map(drop)
+            }
+            MangaCmd::Watch { dir, to, interval } => dlwatch::run_watch(
+                &dlwatch::WatchOpts { dir, dest: to, interval: Duration::from_secs(interval.max(1)) },
+                &mut out,
+                &NEVER,
+            ),
         },
-        Some(Cmd::Ichigo { cmd: IchigoCmd::Upload { inputs, lang, wait } }) => {
-            let opts = ask_cookie(&lang, wait)?;
-            ichigo::run_upload(&ichigo::collect(&inputs)?, &opts, &mut out, &NEVER)
-        }
-        Some(Cmd::Ichigo { cmd: IchigoCmd::Forget }) => {
-            use io::Write;
-            ichigo::forget_cookie()?;
-            writeln!(out, "The saved access cookie is removed.")?;
-            Ok(())
-        }
-        Some(Cmd::Zipsplit { inputs, out: dest, per_zip, dry_run }) => {
-            zipsplit::run_split(&zipsplit::SplitOpts { inputs, out: dest, per_zip, dry_run }, &mut out, &NEVER).map(drop)
-        }
-        Some(Cmd::Dlwatch { dir, to, interval }) => dlwatch::run_watch(
-            &dlwatch::WatchOpts { dir, dest: to, interval: Duration::from_secs(interval.max(1)) },
-            &mut out,
-            &NEVER,
-        ),
         Some(Cmd::Auth { cmd }) => match cmd {
             AuthCmd::Login { paste: true, .. } => {
                 use io::Write;

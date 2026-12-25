@@ -43,7 +43,7 @@ Mỗi tool cũng gọi trực tiếp được, tiện cho script: `sec-tools <to
 ### Đổi thư mục làm việc
 
 Dòng `Dir:` ở góc trên là thư mục app đang đứng: các đường dẫn tương đối (`.`,
-`./sorted`, ...) và ô "Move to" để trống của `dlwatch` đều tính từ đây. Nhấn `d`
+`./sorted`, ...) và ô "Move to" để trống của `manga watch` đều tính từ đây. Nhấn `d`
 ở danh sách tool hoặc action để đổi. Màn hình chia hai bên:
 
 - **Bên phải: duyệt thư mục.** `Enter` mở thư mục con, `←`/`h`/`Backspace` lên
@@ -58,13 +58,16 @@ Dòng `Dir:` ở góc trên là thư mục app đang đứng: các đường d�
   khỏi danh sách; thư mục thật không bị đụng tới. Thư mục không còn tồn tại hiện
   chữ `(gone)`. Dấu `*` là thư mục đang đứng.
 
-`Tab` chuyển qua lại hai bên, `Esc` quay lại mà không đổi gì.
+`Tab` chuyển qua lại hai bên, `Esc` quay lại mà không đổi gì. Danh sách lưu ở
+`~/.config/sec-tools/saved-dirs` (Windows: `%APPDATA%\sec-tools\saved-dirs`),
+mỗi dòng một thư mục. Mở lại `sec-tools` vẫn bắt đầu ở thư mục terminal đang đứng;
+danh sách chỉ để chọn nhanh.
 
 #### Chọn đường dẫn cho ô nhập
 
-Bảng chọn này cũng dùng được cho mọi ô nhập đường dẫn trong form: `Input`,
-`Output` của `zipsort`, `Input` của `ichigo upload`, `Watch` và `Move to` của
-`dlwatch`. Đứng ở ô đó (dòng ô hiện `<ctrl-o> browse`) rồi nhấn `Ctrl-O` hoặc `F2`.
+Bảng chọn này cũng dùng được cho mọi ô nhập đường dẫn trong form: `Input` và
+`Output` của `manga count` / `pack` / `split`, `Watch` và `Move to` của
+`manga watch`. Đứng ở ô đó (dòng ô hiện `<ctrl-o> browse`) rồi nhấn `Ctrl-O` hoặc `F2`.
 Vẫn gõ hoặc dán đường dẫn vào ô như cũ được.
 
 - Bảng mở ngay tại chỗ ô đang trỏ tới. Ô đang chứa một file zip thì file đó được
@@ -74,29 +77,38 @@ Vẫn gõ hoặc dán đường dẫn vào ô như cũ được.
 - Ô nhận cả file zip (`Input`) thì bảng liệt kê thêm các file `.zip`; `Enter` hoặc
   `Space` trên file zip là chọn nó.
 - Thư mục chọn cho ô cũng được lưu vào danh sách bên trái, dùng chung với danh
-  sách đổi thư mục. File zip thì không lưu. Danh sách lưu ở
-`~/.config/sec-tools/saved-dirs` (Windows: `%APPDATA%\sec-tools\saved-dirs`),
-mỗi dòng một thư mục. Mở lại `sec-tools` vẫn bắt đầu ở thư mục terminal đang đứng;
-danh sách chỉ để chọn nhanh.
+  sách đổi thư mục. File zip thì không lưu.
 
-## Tool: zipsort
+## Tool: manga
 
-Đếm số ảnh trong từng file zip và copy các zip vào các folder sao cho
-tổng ảnh mỗi folder không vượt quá giới hạn (mặc định 300).
+Các việc với file zip truyện tranh, mỗi việc là một action (trong giao diện) hay
+một lệnh con (`sec-tools manga <lệnh>`):
+
+| Action | Việc |
+|---|---|
+| `count` | Đếm số ảnh trong từng zip |
+| `pack` | Copy các zip vào các folder, mỗi folder tối đa N ảnh; có thể upload lên ichigo.moe ngay sau đó |
+| `split` | Chia một zip thành nhiều zip nhỏ, mỗi zip N ảnh, theo thứ tự trang |
+| `watch` | Theo dõi Downloads, chuyển zip/rar mới tải xong sang một thư mục |
+
+### count, pack: đếm ảnh, xếp zip vào các folder
+
+`count` đếm số ảnh trong từng file zip. `pack` copy các zip vào các folder sao
+cho tổng ảnh mỗi folder không vượt quá giới hạn (mặc định 300).
 
 ```sh
 # Đếm ảnh trong từng zip (nhận file hoặc thư mục chứa zip)
-sec-tools zipsort count ./zips
-sec-tools zipsort count a.zip b.zip
+sec-tools manga count ./zips
+sec-tools manga count a.zip b.zip
 
 # Xem kế hoạch chia folder, chưa copy gì
-sec-tools zipsort pack ./zips --out ./sorted --dry-run
+sec-tools manga pack ./zips --out ./sorted --dry-run
 
 # Copy thật, tối đa 300 ảnh mỗi folder
-sec-tools zipsort pack ./zips --out ./sorted
+sec-tools manga pack ./zips --out ./sorted
 
 # Đổi giới hạn và tên folder
-sec-tools zipsort pack ./zips --out ./sorted --max 500 --prefix lot
+sec-tools manga pack ./zips --out ./sorted --max 500 --prefix lot
 ```
 
 Trong giao diện terminal, `pack` mặc định tắt "Dry run", tức là nhấn Enter sẽ
@@ -113,10 +125,11 @@ một folder và in cảnh báo (tool không tách nội dung zip).
 heic, heif, avif, svg (không phân biệt hoa thường). Bỏ qua `__MACOSX/` và
 file `._*`.
 
-### Upload sau khi copy
+#### Upload sau khi copy
 
 `pack` có thể upload luôn các zip vừa copy lên [ichigo.moe](https://ichigo.moe)
-để dịch (xem [Tool: ichigo](#tool-ichigo)), lần lượt từng batch, từng zip.
+để dịch (xem [Upload lên ichigo.moe](#upload-lên-ichigomoe)), lần lượt từng
+batch, từng zip.
 
 - Trong giao diện terminal: ô đầu tiên của form `pack` là **Access cookie**. Dán
   giá trị `access_cookie` của phiên đăng nhập ichigo.moe vào đó (ô này che nội
@@ -126,69 +139,19 @@ file `._*`.
 - Dòng lệnh: thêm `--upload` (và `--lang en`, `--wait 90` nếu cần).
 
 ```sh
-sec-tools zipsort pack ./zips --out ./sorted --upload
+sec-tools manga pack ./zips --out ./sorted --upload
 ```
 
 Cookie được kiểm tra trước khi copy: dán sai thì tool báo lỗi ngay, chưa copy gì.
 Bật "Dry run" thì không upload.
 
-## Tool: zipsplit
+### Upload lên ichigo.moe
 
-Chia một file zip nhiều ảnh thành nhiều zip nhỏ, mỗi zip tối đa N ảnh (mặc định
-300), **giữ đúng thứ tự trang**. Ví dụ `book.zip` có ảnh `1.png` … `1000.png`,
-chia 300 ảnh mỗi zip:
+Phần upload của `pack` gửi từng zip lên ichigo.moe để dịch, theo đúng cách trang
+upload của họ làm: gửi file theo từng khúc, rồi chờ dịch xong mới gửi file kế
+tiếp. Không còn lệnh upload riêng: upload chỉ chạy ngay sau khi `pack` copy xong.
 
-```
-split/book_1.zip   ->  book/1.png   … book/300.png
-split/book_2.zip   ->  book/301.png … book/600.png
-split/book_3.zip   ->  book/601.png … book/900.png
-split/book_4.zip   ->  book/901.png … book/1000.png
-```
-
-```sh
-sec-tools zipsplit book.zip                     # 300 ảnh mỗi zip, ra ./split
-sec-tools zipsplit book.zip -n 200 --out ./parts
-sec-tools zipsplit ./zips                       # chia mọi zip nằm trong ./zips
-sec-tools zipsplit book.zip --dry-run           # chỉ xem ảnh nào vào zip nào
-```
-
-Trong giao diện: chọn `zipsplit` > `split`. Ô Input và Output mở được bảng chọn
-bằng `Ctrl-O`.
-
-- **Thứ tự trang** theo số trong tên file: `2.png` đứng trước `10.png`, nên ảnh
-  đặt tên `1`, `2`, … `1000` hay `page_001` … đều đúng thứ tự. Zip cuối giữ phần
-  còn lại (ở ví dụ trên là 100 ảnh).
-- **Cấu trúc**: `{tên zip gốc}_{số thứ tự}.zip`, bên trong là thư mục
-  `{tên zip gốc}/` chứa ảnh. Số thứ tự bắt đầu từ 1. Ảnh nằm trong thư mục con của
-  zip gốc vẫn được đưa vào thư mục đó, giữ nguyên tên file.
-- **Ảnh giữ nguyên từng byte**: ảnh được chép thẳng từ zip gốc, không giải nén
-  hay nén lại, nên chạy nhanh. File zip gốc không bị đụng tới.
-- Chỉ lấy ảnh (cùng danh sách đuôi file như `zipsort`). File khác (`.txt`, …) và
-  rác của macOS (`__MACOSX/`, `._*`) bị bỏ qua, có ghi số lượng.
-- **Không ghi đè**: nếu `book_1.zip` … đã có trong thư mục Output thì tool dừng
-  trước khi ghi gì. Nếu hai ảnh ở hai thư mục con trùng tên (vd. `a/1.png` và
-  `b/1.png`) thì tool báo lỗi, vì trong zip mới chúng nằm chung một thư mục.
-
-## Tool: ichigo
-
-Upload file zip lên ichigo.moe để dịch, theo đúng cách trang upload của họ làm:
-gửi file theo từng khúc, rồi chờ dịch xong mới gửi file kế tiếp.
-
-```sh
-# Upload mọi zip trong ./sorted và trong các folder batch_* bên trong
-sec-tools ichigo upload ./sorted
-
-# Chỉ một batch, dịch sang tiếng Anh
-sec-tools ichigo upload ./sorted/batch_002 --lang en
-
-# Nghỉ 90 phút giữa hai batch (mặc định 65; 0 là không nghỉ)
-sec-tools ichigo upload ./sorted --wait 90
-
-# Xoá cookie đã lưu trên máy
-sec-tools ichigo forget
-```
-
-### Access cookie
+#### Access cookie
 
 Lấy cookie: đăng nhập ichigo.moe trên trình duyệt, mở DevTools (F12) > Storage
 (Firefox) hoặc Application (Chrome) > Cookies > `https://ichigo.moe`, copy giá
@@ -202,35 +165,30 @@ Cookie được lưu lại sau khi nhập, lần sau mở form là đã điền 
 - Khi cookie hết hạn (khoảng 30 ngày), hoặc trang từ chối nó, tool xoá bản đã lưu
   và ô nhập trở lại trống: đăng nhập lại ichigo.moe rồi dán cookie mới.
 - Đổi cookie: dán cookie mới vào ô (dán sẽ thay hẳn giá trị cũ). Nhấn `Backspace`
-  một lần để xoá trắng ô.
+  một lần để xoá trắng ô. Muốn xoá hẳn cookie đã lưu thì xoá file nói trên.
 - Ở dòng lệnh, cookie lấy theo thứ tự: biến môi trường `ICHIGO_ACCESS_COOKIE`,
   rồi cookie đã lưu, không có thì tool hỏi.
 
 Cookie này là chìa khoá vào tài khoản của bạn, đừng dán vào chỗ nào khác. Nó
 không hiện trên màn hình và không xuất hiện trong danh sách tiến trình.
 
-### Nghỉ giữa hai batch
+#### Nghỉ giữa hai batch
 
 Các zip trong cùng một folder là một batch. Upload xong batch này, tool nghỉ rồi
 mới upload batch kế tiếp: mặc định **65 phút** (1 tiếng 5 phút), đổi ở ô
 **Wait (min)** hoặc `--wait <số phút>`. Trong lúc nghỉ, cứ 10 phút tool in thời
 gian còn lại; màn hình phải để mở cho tới khi xong hết.
 
-Thời gian nghỉ tính từ lúc batch trước upload xong, kể cả khi batch đó do một lần
-chạy trước upload: dừng giữa chừng rồi chạy lại thì tool chỉ chờ nốt phần còn
-thiếu. Batch nào đã upload từ lâu hơn thời gian nghỉ thì không phải chờ.
-
-### Khi chạy
+#### Khi chạy
 
 Mỗi zip in tiến độ upload, trạng thái dịch và mã job. File đã dịch tải về từ
 trang upload của ichigo.moe (mục lịch sử); tool này không tải về.
 
-- **Chạy lại không upload trùng.** Mỗi folder có file `.ichigo-uploaded` ghi các
-  zip đã upload xong. Lần sau các zip đó được bỏ qua. Muốn upload lại thì xoá
-  dòng tương ứng (hoặc cả file).
+- **Ghi lại zip đã upload.** Mỗi folder có file `.ichigo-uploaded` ghi các zip
+  đã upload xong.
 - **Hết lượt / bị giới hạn.** Khi trang báo đã tới giới hạn upload, tool dừng và
-  in còn khoảng bao nhiêu phút. Chờ rồi chạy `sec-tools ichigo upload ./sorted`
-  để upload tiếp phần còn lại.
+  in còn khoảng bao nhiêu phút. Các zip chưa upload (không có trong
+  `.ichigo-uploaded`) thì upload tiếp trên trang ichigo.moe.
 - **Tài khoản đang bận.** Nếu tài khoản đang có file khác được xử lý (ví dụ bạn
   đang upload trên trình duyệt), tool chờ rồi tự thử lại.
 - **Một zip bị từ chối** (không có ảnh, zip hỏng, có mật khẩu, quá ~350 MB): tool
@@ -243,7 +201,44 @@ Cần `curl` trên máy. Tool này dùng các địa chỉ mà trang upload củ
 phải sửa theo, và việc dùng công cụ tự động là trách nhiệm của bạn với điều khoản
 của trang.
 
-## Tool: dlwatch
+### split: chia zip theo số trang
+
+Chia một file zip nhiều ảnh thành nhiều zip nhỏ, mỗi zip tối đa N ảnh (mặc định
+300), **giữ đúng thứ tự trang**. Ví dụ `book.zip` có ảnh `1.png` … `1000.png`,
+chia 300 ảnh mỗi zip:
+
+```
+split/book_1.zip   ->  book/1.png   … book/300.png
+split/book_2.zip   ->  book/301.png … book/600.png
+split/book_3.zip   ->  book/601.png … book/900.png
+split/book_4.zip   ->  book/901.png … book/1000.png
+```
+
+```sh
+sec-tools manga split book.zip                     # 300 ảnh mỗi zip, ra ./split
+sec-tools manga split book.zip -n 200 --out ./parts
+sec-tools manga split ./zips                       # chia mọi zip nằm trong ./zips
+sec-tools manga split book.zip --dry-run           # chỉ xem ảnh nào vào zip nào
+```
+
+Trong giao diện: chọn `manga` > `split`. Ô Input và Output mở được bảng chọn
+bằng `Ctrl-O`.
+
+- **Thứ tự trang** theo số trong tên file: `2.png` đứng trước `10.png`, nên ảnh
+  đặt tên `1`, `2`, … `1000` hay `page_001` … đều đúng thứ tự. Zip cuối giữ phần
+  còn lại (ở ví dụ trên là 100 ảnh).
+- **Cấu trúc**: `{tên zip gốc}_{số thứ tự}.zip`, bên trong là thư mục
+  `{tên zip gốc}/` chứa ảnh. Số thứ tự bắt đầu từ 1. Ảnh nằm trong thư mục con của
+  zip gốc vẫn được đưa vào thư mục đó, giữ nguyên tên file.
+- **Ảnh giữ nguyên từng byte**: ảnh được chép thẳng từ zip gốc, không giải nén
+  hay nén lại, nên chạy nhanh. File zip gốc không bị đụng tới.
+- Chỉ lấy ảnh (cùng danh sách đuôi file như `count`). File khác (`.txt`, …) và
+  rác của macOS (`__MACOSX/`, `._*`) bị bỏ qua, có ghi số lượng.
+- **Không ghi đè**: nếu `book_1.zip` … đã có trong thư mục Output thì tool dừng
+  trước khi ghi gì. Nếu hai ảnh ở hai thư mục con trùng tên (vd. `a/1.png` và
+  `b/1.png`) thì tool báo lỗi, vì trong zip mới chúng nằm chung một thư mục.
+
+### watch: theo dõi Downloads
 
 Chạy liên tục, theo dõi thư mục Downloads. Hễ có file `.zip` hoặc `.rar` mới tải
 xong là chuyển (move) nó sang thư mục hiện tại, tức thư mục terminal đang đứng
@@ -252,13 +247,13 @@ lúc bạn chạy `sec-tools`.
 ```sh
 # Đứng ở thư mục muốn nhận file rồi chạy. Dừng bằng Ctrl-C
 cd ~/Workspace/"test test"
-sec-tools dlwatch
+sec-tools manga watch
 
 # Tự chọn thư mục theo dõi, thư mục đích và chu kỳ kiểm tra (giây)
-sec-tools dlwatch --dir ~/Downloads --to ~/Workspace/inbox --interval 5
+sec-tools manga watch --dir ~/Downloads --to ~/Workspace/inbox --interval 5
 ```
 
-Trong giao diện terminal: chọn `dlwatch` > `watch`, để trống hai ô đầu để dùng mặc
+Trong giao diện terminal: chọn `manga` > `watch`, để trống hai ô đầu để dùng mặc
 định, nhấn Enter. Màn hình hiện nhật ký trực tiếp; `Esc` dừng theo dõi và quay lại.
 
 - **Thư mục Downloads theo hệ điều hành**: Windows lấy theo cài đặt của hệ thống (kể

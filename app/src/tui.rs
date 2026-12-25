@@ -832,7 +832,7 @@ fn draw_tools(f: &mut Frame, app: &App, area: Rect) {
         panel("tools", Some(tools.len()), AQUA),
         &["NAME", "ACTIONS", "DESCRIPTION"],
         rows,
-        &[Constraint::Length(16), Constraint::Length(20), Constraint::Min(10)],
+        &[Constraint::Length(16), Constraint::Length(27), Constraint::Min(10)],
         app.tool,
     );
 }
@@ -970,12 +970,10 @@ mod tests {
     fn lists_tools_on_start() {
         let app = App::new();
         let text = screen_text(&app);
-        assert!(text.contains("tools[5]"));
-        assert!(text.contains("zipsplit"));
-        assert!(text.contains("dlwatch"));
-        assert!(text.contains("ichigo"));
+        assert!(text.contains("tools[2]"), "{text}");
+        assert!(text.contains("manga") && text.contains("count, pack, split, watch"), "{text}");
         assert!(text.contains("auth"));
-        assert!(text.contains("zipsort"));
+        assert!(!text.contains("ichigo") && !text.contains("zipsort"), "{text}");
     }
 
     #[test]
@@ -1048,7 +1046,7 @@ mod tests {
         panic!("the action never ended: {:?}", app.output);
     }
 
-    /// Open the form of `zipsort pack`.
+    /// Open the form of `manga pack`.
     fn pack_form() -> App {
         own_config_dir();
         let mut app = App::new();
@@ -1148,19 +1146,8 @@ mod tests {
         let text = screen_text(&app);
         assert!(text.contains(&format!("({} characters)", cookie.len())) && !text.contains("eyJ"), "{text}");
 
-        // ichigo > forget removes it; the form is empty again.
-        let mut app = App::new();
-        press(&mut app, KeyCode::Down);
-        press(&mut app, KeyCode::Down);
-        assert_eq!(app.cur_tool().name, "ichigo");
-        press(&mut app, KeyCode::Enter);
-        press(&mut app, KeyCode::Enter);
-        assert_eq!((app.cur_action().name, app.values[0].as_str()), ("upload", cookie));
-        press(&mut app, KeyCode::Esc);
-        press(&mut app, KeyCode::End);
-        assert_eq!(app.cur_action().name, "forget");
-        press(&mut app, KeyCode::Enter);
-        assert!(screen_text(&app).contains("The saved access cookie is removed."));
+        // Once it is forgotten, the form is empty again.
+        ichigo::forget_cookie().unwrap();
         assert_eq!(pack_form().values[0], "");
     }
 
@@ -1176,6 +1163,16 @@ mod tests {
         panic!("{want:?} never appeared in {:?}", app.output);
     }
 
+    /// Open the form of `manga watch`, its last action.
+    fn watch_form() -> App {
+        let mut app = App::new();
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::End);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!((app.cur_tool().name, app.cur_action().name, app.screen), ("manga", "watch", Screen::Form));
+        app
+    }
+
     #[test]
     fn dlwatch_runs_live_moves_a_new_zip_and_stops_on_esc() {
         let root = std::env::temp_dir().join(format!("sec-tools-dlwatch-{}", std::process::id()));
@@ -1183,12 +1180,7 @@ mod tests {
         let (dir, dest) = (root.join("Downloads"), root.join("test test"));
         std::fs::create_dir_all(&dir).unwrap();
 
-        let mut app = App::new();
-        press(&mut app, KeyCode::End); // last tool: dlwatch
-        assert_eq!(app.cur_tool().name, "dlwatch");
-        press(&mut app, KeyCode::Enter);
-        press(&mut app, KeyCode::Enter);
-        assert_eq!(app.screen, Screen::Form);
+        let mut app = watch_form();
         app.values = vec![dir.display().to_string(), dest.display().to_string(), "1".to_string()];
         press(&mut app, KeyCode::Enter);
 
@@ -1207,10 +1199,7 @@ mod tests {
 
     #[test]
     fn a_live_action_that_fails_shows_the_error() {
-        let mut app = App::new();
-        press(&mut app, KeyCode::End);
-        press(&mut app, KeyCode::Enter);
-        press(&mut app, KeyCode::Enter);
+        let mut app = watch_form();
         app.values = vec!["/no/such/folder".to_string(), String::new(), "1".to_string()];
         press(&mut app, KeyCode::Enter);
         wait_for(&mut app, "Error: not a folder");
@@ -1281,7 +1270,7 @@ mod tests {
     fn an_action_without_fields_runs_at_once_and_goes_back_to_the_list() {
         own_config_dir();
         let mut app = App::new();
-        press(&mut app, KeyCode::Down); // zipsort -> auth
+        press(&mut app, KeyCode::Down); // manga -> auth
         press(&mut app, KeyCode::Enter);
         press(&mut app, KeyCode::End); // logout: no fields, and no saved token here
         assert_eq!(app.cur_action().name, "logout");
