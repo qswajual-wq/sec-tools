@@ -132,6 +132,43 @@ sec-tools zipsort pack ./zips --out ./sorted --upload
 Cookie được kiểm tra trước khi copy: dán sai thì tool báo lỗi ngay, chưa copy gì.
 Bật "Dry run" thì không upload.
 
+## Tool: zipsplit
+
+Chia một file zip nhiều ảnh thành nhiều zip nhỏ, mỗi zip tối đa N ảnh (mặc định
+300), **giữ đúng thứ tự trang**. Ví dụ `book.zip` có ảnh `1.png` … `1000.png`,
+chia 300 ảnh mỗi zip:
+
+```
+split/book_1.zip   ->  book/1.png   … book/300.png
+split/book_2.zip   ->  book/301.png … book/600.png
+split/book_3.zip   ->  book/601.png … book/900.png
+split/book_4.zip   ->  book/901.png … book/1000.png
+```
+
+```sh
+sec-tools zipsplit book.zip                     # 300 ảnh mỗi zip, ra ./split
+sec-tools zipsplit book.zip -n 200 --out ./parts
+sec-tools zipsplit ./zips                       # chia mọi zip nằm trong ./zips
+sec-tools zipsplit book.zip --dry-run           # chỉ xem ảnh nào vào zip nào
+```
+
+Trong giao diện: chọn `zipsplit` > `split`. Ô Input và Output mở được bảng chọn
+bằng `Ctrl-O`.
+
+- **Thứ tự trang** theo số trong tên file: `2.png` đứng trước `10.png`, nên ảnh
+  đặt tên `1`, `2`, … `1000` hay `page_001` … đều đúng thứ tự. Zip cuối giữ phần
+  còn lại (ở ví dụ trên là 100 ảnh).
+- **Cấu trúc**: `{tên zip gốc}_{số thứ tự}.zip`, bên trong là thư mục
+  `{tên zip gốc}/` chứa ảnh. Số thứ tự bắt đầu từ 1. Ảnh nằm trong thư mục con của
+  zip gốc vẫn được đưa vào thư mục đó, giữ nguyên tên file.
+- **Ảnh giữ nguyên từng byte**: ảnh được chép thẳng từ zip gốc, không giải nén
+  hay nén lại, nên chạy nhanh. File zip gốc không bị đụng tới.
+- Chỉ lấy ảnh (cùng danh sách đuôi file như `zipsort`). File khác (`.txt`, …) và
+  rác của macOS (`__MACOSX/`, `._*`) bị bỏ qua, có ghi số lượng.
+- **Không ghi đè**: nếu `book_1.zip` … đã có trong thư mục Output thì tool dừng
+  trước khi ghi gì. Nếu hai ảnh ở hai thư mục con trùng tên (vd. `a/1.png` và
+  `b/1.png`) thì tool báo lỗi, vì trong zip mới chúng nằm chung một thư mục.
+
 ## Tool: ichigo
 
 Upload file zip lên ichigo.moe để dịch, theo đúng cách trang upload của họ làm:

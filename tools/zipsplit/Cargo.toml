@@ -1,0 +1,12 @@
+[package]
+name = "zipsplit"
+version = "0.1.0"
+edition = "2021"
+description = "Split zip files of images into smaller zips of N images each, in page order"
+license = "MIT"
+repository = "https://github.com/qswajual-wq/sec-tools"
+
+[dependencies]
+anyhow = "1"
+zip = { version = "9", default-features = false }
+zipsort = { path = "../zipsort" }

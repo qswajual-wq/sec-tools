@@ -970,7 +970,8 @@ mod tests {
     fn lists_tools_on_start() {
         let app = App::new();
         let text = screen_text(&app);
-        assert!(text.contains("tools[4]"));
+        assert!(text.contains("tools[5]"));
+        assert!(text.contains("zipsplit"));
         assert!(text.contains("dlwatch"));
         assert!(text.contains("ichigo"));
         assert!(text.contains("auth"));

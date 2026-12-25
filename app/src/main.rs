@@ -32,6 +32,22 @@ enum Cmd {
         #[command(subcommand)]
         cmd: ZipsortCmd,
     },
+    /// Split zips of images into zips of at most --per-zip images each, in
+    /// page order: book.zip -> book_1.zip, book_2.zip, ... each holding book/<images>
+    Zipsplit {
+        /// Zip files, or folders whose zip files are all split
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Folder the parts go into
+        #[arg(short, long, default_value = "split")]
+        out: PathBuf,
+        /// Most images in one part
+        #[arg(short = 'n', long, default_value_t = zipsplit::DEFAULT_PER_ZIP)]
+        per_zip: usize,
+        /// Only print which images go into which part, write nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Watch the Downloads folder and move new .zip/.rar files into a folder.
     /// Runs until stopped with Ctrl-C
     Dlwatch {
@@ -201,6 +217,9 @@ fn main() -> Result<()> {
             ichigo::forget_cookie()?;
             writeln!(out, "The saved access cookie is removed.")?;
             Ok(())
+        }
+        Some(Cmd::Zipsplit { inputs, out: dest, per_zip, dry_run }) => {
+            zipsplit::run_split(&zipsplit::SplitOpts { inputs, out: dest, per_zip, dry_run }, &mut out, &NEVER).map(drop)
         }
         Some(Cmd::Dlwatch { dir, to, interval }) => dlwatch::run_watch(
             &dlwatch::WatchOpts { dir, dest: to, interval: Duration::from_secs(interval.max(1)) },

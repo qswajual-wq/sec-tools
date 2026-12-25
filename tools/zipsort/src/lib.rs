@@ -105,7 +105,7 @@ pub fn run_pack(a: &PackOpts, out: &mut dyn Write, err: &mut dyn Write) -> Resul
 
 /// Expand inputs: a directory contributes every *.zip directly inside it,
 /// a file is taken as-is.
-fn collect_zips(inputs: &[PathBuf]) -> Result<Vec<PathBuf>> {
+pub fn collect_zips(inputs: &[PathBuf]) -> Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     for p in inputs {
         if p.is_dir() {
@@ -147,17 +147,18 @@ fn count_images(path: &Path) -> Result<usize> {
         if entry.is_dir() {
             continue;
         }
-        let name = entry.name()?;
-        let name: &str = &name;
-        // Skip macOS resource forks and metadata.
-        if name.starts_with("__MACOSX/") || name.rsplit('/').next().is_some_and(|b| b.starts_with("._")) {
-            continue;
-        }
-        if is_image_name(name) {
+        if is_image_entry(&entry.name()?) {
             n += 1;
         }
     }
     Ok(n)
+}
+
+/// An entry of a zip that counts as an image: by its extension, leaving out
+/// the resource forks and metadata macOS adds (`__MACOSX/`, `._*`).
+pub fn is_image_entry(name: &str) -> bool {
+    let junk = name.starts_with("__MACOSX/") || name.rsplit('/').next().is_some_and(|b| b.starts_with("._"));
+    !junk && is_image_name(name)
 }
 
 fn is_image_name(name: &str) -> bool {
@@ -230,6 +231,9 @@ mod tests {
         assert!(!is_image_name("readme.txt"));
         assert!(!is_image_name(".png"));
         assert!(!is_image_name("noext"));
+        assert!(is_image_entry("book/1.png"));
+        assert!(!is_image_entry("__MACOSX/book/1.png"));
+        assert!(!is_image_entry("book/._1.png"));
     }
 
     #[test]

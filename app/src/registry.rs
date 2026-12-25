@@ -79,7 +79,7 @@ pub fn tools() -> &'static [Tool] {
     TOOLS
 }
 
-static TOOLS: &[Tool] = &[ZIPSORT, AUTH, ICHIGO, DLWATCH];
+static TOOLS: &[Tool] = &[ZIPSORT, AUTH, ICHIGO, ZIPSPLIT, DLWATCH];
 
 const ICHIGO: Tool = Tool {
     name: "ichigo",
@@ -153,6 +153,54 @@ const LANG: Field = Field {
     kind: Kind::Text,
     default: ichigo::DEFAULT_LANG,
     saved: None,
+};
+
+const ZIPSPLIT: Tool = Tool {
+    name: "zipsplit",
+    desc: "Split a zip of images into zips of N images each, in page order",
+    actions: &[Action {
+        name: "split",
+        desc: "book.zip -> book_1.zip, book_2.zip, ... each holding book/<images>",
+        fields: &[
+            Field {
+                label: "Input",
+                help: "A zip of images, or a folder: each zip directly inside it is split. The originals stay",
+                kind: Kind::FolderOrZip,
+                default: ".",
+                saved: None,
+            },
+            Field {
+                label: "Output",
+                help: "Folder the parts go into: <name>_1.zip, <name>_2.zip, ...",
+                kind: Kind::Folder,
+                default: "./split",
+                saved: None,
+            },
+            Field {
+                label: "Per zip",
+                help: "Most images in one part; the last part holds what is left",
+                kind: Kind::Text,
+                default: "300",
+                saved: None,
+            },
+            Field {
+                label: "Dry run",
+                help: "Off: write the parts. On: only show which images go into which part",
+                kind: Kind::Toggle,
+                default: "false",
+                saved: None,
+            },
+        ],
+        run: Run::Live(|v, out, stop| {
+            let opts = zipsplit::SplitOpts {
+                inputs: vec![path(&v[0], "Input")?],
+                out: path(&v[1], "Output")?,
+                per_zip: v[2].trim().parse().context("Per zip must be a whole number")?,
+                dry_run: v[3] == "true",
+            };
+            zipsplit::run_split(&opts, out, stop).map(drop)
+        }),
+    }],
 };
 
 const DLWATCH: Tool = Tool {
