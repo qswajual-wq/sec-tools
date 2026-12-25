@@ -1,6 +1,7 @@
-//! Changing the folder the app works in (Dir, top left): a folder browser,
-//! and the folders picked before, kept in `<config dir>/sec-tools/saved-dirs`
-//! (one per line, newest first) so they can be picked again quickly.
+//! A folder browser, and the folders picked before, kept in
+//! `<config dir>/sec-tools/saved-dirs` (one per line, newest first) so they
+//! can be picked again quickly. It changes the folder the app works in (Dir,
+//! top left), or fills in a form field that takes a path.
 
 use anyhow::{Context, Result};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
@@ -83,6 +84,8 @@ pub enum Row {
     Up,
     /// A folder inside, or a drive.
     Dir { name: String, path: PathBuf },
+    /// A .zip file inside, when files can be picked.
+    File { name: String, path: PathBuf },
 }
 
 /// Drive roots that exist, for going above `C:\`. Empty outside Windows.
@@ -93,32 +96,49 @@ fn drives() -> Vec<PathBuf> {
     (b'A'..=b'Z').map(|l| PathBuf::from(format!("{}:\\", l as char))).filter(|p| p.is_dir()).collect()
 }
 
-/// The rows for `at` (`None`: the list of drives). Folders only, sorted by
-/// name; those starting with a dot only when `hidden` is set.
-pub fn rows_for(at: Option<&Path>, hidden: bool) -> io::Result<Vec<Row>> {
+/// The rows for `at` (`None`: the list of drives): its folders, then its .zip
+/// files when `files` is set, each sorted by name. Names starting with a dot
+/// only when `hidden` is set.
+pub fn rows_for(at: Option<&Path>, hidden: bool, files: bool) -> io::Result<Vec<Row>> {
     let Some(at) = at else {
         return Ok(drives().into_iter().map(|path| Row::Dir { name: path.display().to_string(), path }).collect());
     };
-    let mut dirs = Vec::new();
+    let (mut dirs, mut zips) = (Vec::new(), Vec::new());
     for entry in fs::read_dir(at)? {
         let Ok(entry) = entry else { continue };
         let name = entry.file_name().to_string_lossy().into_owned();
-        // Follows links, so a link to a folder is a folder.
-        if (!hidden && name.starts_with('.')) || !entry.path().is_dir() {
+        if !hidden && name.starts_with('.') {
             continue;
         }
-        dirs.push(Row::Dir { name, path: entry.path() });
+        let path = entry.path();
+        // Follows links, so a link to a folder is a folder.
+        if path.is_dir() {
+            dirs.push((name, path));
+        } else if files && path.is_file() && name.to_lowercase().ends_with(".zip") {
+            zips.push((name, path));
+        }
     }
-    dirs.sort_by_cached_key(|row| match row {
-        Row::Dir { name, .. } => (name.to_lowercase(), name.clone()),
-        _ => Default::default(),
-    });
+    for list in [&mut dirs, &mut zips] {
+        list.sort_by_cached_key(|(name, _)| (name.to_lowercase(), name.clone()));
+    }
     let mut rows = vec![Row::Here];
     if parent(at).is_some() {
         rows.push(Row::Up);
     }
-    rows.extend(dirs);
+    rows.extend(dirs.into_iter().map(|(name, path)| Row::Dir { name, path }));
+    rows.extend(zips.into_iter().map(|(name, path)| Row::File { name, path }));
     Ok(rows)
+}
+
+/// `raw` as an absolute path without `.` parts, `~` meaning the home folder.
+fn absolute(raw: &str) -> Option<PathBuf> {
+    let path = crate::registry::path(raw, "").ok()?;
+    let path = if path.is_absolute() {
+        path
+    } else {
+        std::env::current_dir().map(|cwd| cwd.join(&path)).unwrap_or(path)
+    };
+    Some(path.components().filter(|c| *c != std::path::Component::CurDir).collect())
 }
 
 /// Where "up" leads: `Some(None)` is the list of drives, `None` is nowhere.
@@ -141,17 +161,29 @@ pub struct Note {
     pub error: bool,
 }
 
+/// What a pick is for.
+#[derive(PartialEq, Clone, Copy, Debug)]
+pub enum Target {
+    /// Change the folder the app works in.
+    Cwd,
+    /// Fill in a form field; with `files`, a .zip file can be picked too.
+    Field { files: bool },
+}
+
 /// What the screen should do after a key.
 #[derive(PartialEq, Debug)]
 pub enum Done {
     Stay,
-    /// A folder was picked, or the user left.
+    /// The folder was changed, or the user left.
     Back,
+    /// The path picked for a form field.
+    Picked(PathBuf),
     Quit,
 }
 
-/// State of the "change dir" screen.
+/// State of the folder picker screen.
 pub struct Picker {
+    pub target: Target,
     pub pane: Pane,
     pub saved: Vec<PathBuf>,
     pub saved_sel: usize,
@@ -167,13 +199,25 @@ pub struct Picker {
 }
 
 impl Picker {
-    /// Browse from the current folder, with the saved folders from `file`.
-    pub fn new(file: Option<PathBuf>) -> Self {
+    /// Browse from `from` (what the field holds; empty: the current folder),
+    /// with the saved folders from `file`.
+    pub fn new(file: Option<PathBuf>, target: Target, from: &str) -> Self {
         let saved = file.as_deref().map(load_from).unwrap_or_default();
+        // A typed path opens where it is, with a typed file highlighted.
+        let typed = absolute(from);
+        let (start, select) = match typed {
+            Some(p) if p.is_dir() => (Some(p), None),
+            Some(p) if p.is_file() => (p.parent().map(Path::to_path_buf), Some(p)),
+            Some(p) => (p.parent().filter(|d| d.is_dir()).map(Path::to_path_buf), None),
+            None => (None, None),
+        };
         let home = || std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
-        let start = std::env::current_dir().ok().or_else(home);
+        let start = start.or_else(|| std::env::current_dir().ok()).or_else(home);
+        // A field with something typed in starts in the browser, at that path.
+        let browse_first = saved.is_empty() || (target != Target::Cwd && !from.trim().is_empty());
         let mut picker = Picker {
-            pane: if saved.is_empty() { Pane::Browse } else { Pane::Saved },
+            target,
+            pane: if browse_first { Pane::Browse } else { Pane::Saved },
             saved,
             saved_sel: 0,
             at: None,
@@ -188,7 +232,15 @@ impl Picker {
             let top = if cfg!(windows) { None } else { Some(PathBuf::from("/")) };
             picker.open(top);
         }
+        if let Some(i) = select.and_then(|p| picker.rows.iter().position(|r| matches!(r, Row::File { path, .. } if *path == p))) {
+            picker.row = i;
+        }
         picker
+    }
+
+    /// .zip files are listed too.
+    pub fn files_allowed(&self) -> bool {
+        matches!(self.target, Target::Field { files: true })
     }
 
     pub fn on_key(&mut self, key: KeyEvent) -> Done {
@@ -256,6 +308,7 @@ impl Picker {
             KeyCode::Left | KeyCode::Char('h') | KeyCode::Backspace => self.go_up(),
             KeyCode::Char('.') => {
                 self.hidden = !self.hidden;
+                // Keep the highlight on the same row when it is still listed.
                 let keep = self.rows.get(self.row).cloned();
                 self.open(self.at.clone());
                 if let Some(i) = keep.and_then(|r| self.rows.iter().position(|x| *x == r)) {
@@ -268,6 +321,7 @@ impl Picker {
                 Some(Row::Dir { path, .. }) => {
                     self.open(Some(path));
                 }
+                Some(Row::File { path, .. }) => return Done::Picked(path),
                 None => {}
             },
             KeyCode::Right | KeyCode::Char('l') => {
@@ -276,11 +330,14 @@ impl Picker {
                 }
             }
             // Pick the highlighted folder without opening it.
-            KeyCode::Char(' ') => {
-                if let Some(dir) = self.highlighted() {
-                    return self.choose(&dir);
+            KeyCode::Char(' ') => match self.rows.get(self.row) {
+                Some(Row::File { path, .. }) => return Done::Picked(path.clone()),
+                _ => {
+                    if let Some(dir) = self.highlighted() {
+                        return self.choose(&dir);
+                    }
                 }
-            }
+            },
             // Save it for later and stay: several folders can be saved in a row.
             KeyCode::Char('s') => self.save_highlighted(),
             _ => {}
@@ -288,18 +345,24 @@ impl Picker {
         Done::Stay
     }
 
-    /// The folder the highlighted row stands for.
+    /// The folder the highlighted row stands for (none for a file).
     fn highlighted(&self) -> Option<PathBuf> {
         match self.rows.get(self.row)? {
             Row::Here => self.at.clone(),
             Row::Up => self.at.as_deref().and_then(parent).flatten(),
             Row::Dir { path, .. } => Some(path.clone()),
+            Row::File { .. } => None,
         }
     }
 
     /// Put the highlighted folder at the top of the saved list, without going there.
     fn save_highlighted(&mut self) {
-        let Some(dir) = self.highlighted() else { return };
+        let Some(dir) = self.highlighted() else {
+            if matches!(self.rows.get(self.row), Some(Row::File { .. })) {
+                self.fail("Only folders are saved. Enter picks this file.".to_string());
+            }
+            return;
+        };
         remember(&mut self.saved, &dir);
         self.saved_sel = 0;
         match self.store() {
@@ -322,17 +385,12 @@ impl Picker {
 
     /// Browse the folder typed or pasted, `~` meaning the home folder.
     pub fn jump(&mut self, text: &str) {
-        let Ok(dir) = crate::registry::path(text, "Folder") else { return };
+        let Some(dir) = absolute(text) else { return };
         self.pane = Pane::Browse;
         if !dir.is_dir() {
             self.fail(format!("Not a folder: {}", dir.display()));
             return;
         }
-        let dir = if dir.is_absolute() {
-            dir
-        } else {
-            std::env::current_dir().map(|cwd| cwd.join(&dir)).unwrap_or(dir)
-        };
         self.open(Some(dir));
     }
 
@@ -348,7 +406,7 @@ impl Picker {
 
     /// Show the folders inside `at`. On failure nothing changes and the reason is shown.
     fn open(&mut self, at: Option<PathBuf>) -> bool {
-        match rows_for(at.as_deref(), self.hidden) {
+        match rows_for(at.as_deref(), self.hidden, self.files_allowed()) {
             Ok(rows) => {
                 self.rows = rows;
                 self.row = 0;
@@ -363,8 +421,15 @@ impl Picker {
         }
     }
 
-    /// Work in `dir` from now on, and keep it at the top of the saved list.
+    /// Use `dir`, and keep it at the top of the saved list. For the app, that
+    /// means working in it from now on; for a field, it becomes the value.
     fn choose(&mut self, dir: &Path) -> Done {
+        if let Target::Field { .. } = self.target {
+            remember(&mut self.saved, dir);
+            // The pick matters more than keeping it for next time.
+            let _ = self.store();
+            return Done::Picked(dir.to_path_buf());
+        }
         if let Err(e) = std::env::set_current_dir(dir) {
             self.fail(format!("Cannot change to {}: {e}", dir.display()));
             return Done::Stay;
@@ -437,13 +502,13 @@ mod tests {
         }
         fs::write(dir.join("file.zip"), b"").unwrap();
         let names = |hidden| {
-            rows_for(Some(&dir), hidden)
+            rows_for(Some(&dir), hidden, false)
                 .unwrap()
                 .into_iter()
                 .map(|r| match r {
                     Row::Here => ".".to_string(),
                     Row::Up => "..".to_string(),
-                    Row::Dir { name, .. } => name,
+                    Row::Dir { name, .. } | Row::File { name, .. } => name,
                 })
                 .collect::<Vec<_>>()
         };
@@ -459,7 +524,7 @@ mod tests {
             fs::create_dir(dir.join(d)).unwrap();
         }
         let file = dir.join("conf/saved-dirs");
-        let mut p = Picker::new(Some(file.clone()));
+        let mut p = Picker::new(Some(file.clone()), Target::Cwd, "");
         p.jump(&dir.display().to_string());
         let key = |code| KeyEvent::new(code, ratatui::crossterm::event::KeyModifiers::NONE);
         // ./, ../, a, b
@@ -478,11 +543,49 @@ mod tests {
     }
 
     #[test]
+    fn a_field_picker_lists_zips_and_hands_back_the_pick_without_changing_dir() {
+        let dir = temp("field");
+        fs::create_dir(dir.join("batch_001")).unwrap();
+        for f in ["b.ZIP", "a.zip", "notes.txt"] {
+            fs::write(dir.join(f), b"").unwrap();
+        }
+        let file = dir.join("conf/saved-dirs");
+        let key = |code| KeyEvent::new(code, ratatui::crossterm::event::KeyModifiers::NONE);
+
+        // Opens where the typed file is, with that file highlighted.
+        let typed = dir.join("b.ZIP");
+        let mut p = Picker::new(Some(file.clone()), Target::Field { files: true }, &typed.display().to_string());
+        assert_eq!((p.pane, p.at.as_deref()), (Pane::Browse, Some(dir.as_path())));
+        let names: Vec<_> = p
+            .rows
+            .iter()
+            .filter_map(|r| match r {
+                Row::Dir { name, .. } | Row::File { name, .. } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(names, ["batch_001", "a.zip", "b.ZIP"], "folders first, then zips only");
+        assert_eq!(p.rows[p.row], Row::File { name: "b.ZIP".into(), path: typed.clone() });
+        assert_eq!(p.on_key(key(KeyCode::Enter)), Done::Picked(typed));
+        assert!(load_from(&file).is_empty(), "a file is not a saved folder");
+
+        // A folder field lists no files; picking a folder keeps it for later.
+        let mut p = Picker::new(Some(file.clone()), Target::Field { files: false }, &dir.display().to_string());
+        assert!(!p.rows.iter().any(|r| matches!(r, Row::File { .. })));
+        assert_eq!(p.on_key(key(KeyCode::Down)), Done::Stay);
+        assert_eq!(p.on_key(key(KeyCode::Down)), Done::Stay);
+        assert_eq!(p.on_key(key(KeyCode::Char(' '))), Done::Picked(dir.join("batch_001")));
+        assert_eq!(load_from(&file), [dir.join("batch_001")]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_missing_saved_folder_is_refused_and_can_be_removed() {
         let dir = temp("missing");
         let file = dir.join("saved-dirs");
         save_to(&file, &[dir.join("gone")]).unwrap();
-        let mut p = Picker::new(Some(file.clone()));
+        let mut p = Picker::new(Some(file.clone()), Target::Cwd, "");
         assert_eq!(p.pane, Pane::Saved);
         let key = |code| KeyEvent::new(code, ratatui::crossterm::event::KeyModifiers::NONE);
         assert_eq!(p.on_key(key(KeyCode::Enter)), Done::Stay);

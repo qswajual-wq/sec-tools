@@ -51,12 +51,23 @@ impl Field {
     }
 }
 
-#[derive(PartialEq, Clone, Copy)]
+#[derive(PartialEq, Clone, Copy, Debug)]
 pub enum Kind {
     Text,
     /// Text that is not shown while it is typed or pasted.
     Secret,
     Toggle,
+    /// A folder: typed in, or picked in the folder browser (Ctrl-O).
+    Folder,
+    /// A folder or a .zip file: typed in, or picked in the folder browser (Ctrl-O).
+    FolderOrZip,
+}
+
+impl Kind {
+    /// The value is a path, which the folder browser can fill in.
+    pub fn is_path(self) -> bool {
+        matches!(self, Kind::Folder | Kind::FolderOrZip)
+    }
 }
 
 pub struct Outcome {
@@ -82,7 +93,7 @@ const ICHIGO: Tool = Tool {
                 Field {
                     label: "Input",
                     help: "A zip, a batch folder, or the folder holding the batch folders. Uploaded zips are skipped",
-                    kind: Kind::Text,
+                    kind: Kind::FolderOrZip,
                     default: "./sorted",
                     saved: None,
                 },
@@ -154,14 +165,14 @@ const DLWATCH: Tool = Tool {
             Field {
                 label: "Watch",
                 help: "Folder to watch; leave empty for the Downloads folder of this system",
-                kind: Kind::Text,
+                kind: Kind::Folder,
                 default: "",
                 saved: None,
             },
             Field {
                 label: "Move to",
                 help: "Where new zip/rar files go; leave empty for the current folder (Dir, top left)",
-                kind: Kind::Text,
+                kind: Kind::Folder,
                 default: "",
                 saved: None,
             },
@@ -261,7 +272,7 @@ const ZIPSORT: Tool = Tool {
                 Field {
                     label: "Output",
                     help: "Destination directory; batch folders are created inside it",
-                    kind: Kind::Text,
+                    kind: Kind::Folder,
                     default: "./sorted",
                     saved: None,
                 },
@@ -316,7 +327,7 @@ const ZIPSORT: Tool = Tool {
 const INPUT: Field = Field {
     label: "Input",
     help: "A zip file, or a directory containing zip files",
-    kind: Kind::Text,
+    kind: Kind::FolderOrZip,
     default: ".",
     saved: None,
 };

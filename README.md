@@ -14,6 +14,7 @@ chọn hành động, điền tham số rồi nhấn Enter để chạy.
 | `Tab` | Sang ô nhập kế tiếp (trong form) |
 | Dán (`Ctrl-Shift-V`) | Dán vào ô đang nhập (trong form) |
 | `Space` | Bật/tắt ô dạng công tắc (trong form) |
+| `Ctrl-O` / `F2` | Mở bảng chọn đường dẫn cho ô đang nhập (trong form, ở ô nhận thư mục hoặc file zip) |
 | `d` | Đổi thư mục làm việc (ở danh sách tool / action), xem [bên dưới](#đổi-thư-mục-làm-việc) |
 | `Esc` | Quay lại |
 | `q` / `Ctrl-C` | Thoát (trong form chỉ `Ctrl-C`, vì `q` là ký tự nhập) |
@@ -57,7 +58,23 @@ Dòng `Dir:` ở góc trên là thư mục app đang đứng: các đường d�
   khỏi danh sách; thư mục thật không bị đụng tới. Thư mục không còn tồn tại hiện
   chữ `(gone)`. Dấu `*` là thư mục đang đứng.
 
-`Tab` chuyển qua lại hai bên, `Esc` quay lại mà không đổi gì. Danh sách lưu ở
+`Tab` chuyển qua lại hai bên, `Esc` quay lại mà không đổi gì.
+
+#### Chọn đường dẫn cho ô nhập
+
+Bảng chọn này cũng dùng được cho mọi ô nhập đường dẫn trong form: `Input`,
+`Output` của `zipsort`, `Input` của `ichigo upload`, `Watch` và `Move to` của
+`dlwatch`. Đứng ở ô đó (dòng ô hiện `<ctrl-o> browse`) rồi nhấn `Ctrl-O` hoặc `F2`.
+Vẫn gõ hoặc dán đường dẫn vào ô như cũ được.
+
+- Bảng mở ngay tại chỗ ô đang trỏ tới. Ô đang chứa một file zip thì file đó được
+  tô sáng sẵn.
+- Phím giống hệt khi đổi thư mục, chỉ khác là chọn xong thì đường dẫn được **điền
+  vào ô** (đường dẫn đầy đủ) và quay về form. Thư mục làm việc (`Dir:`) không đổi.
+- Ô nhận cả file zip (`Input`) thì bảng liệt kê thêm các file `.zip`; `Enter` hoặc
+  `Space` trên file zip là chọn nó.
+- Thư mục chọn cho ô cũng được lưu vào danh sách bên trái, dùng chung với danh
+  sách đổi thư mục. File zip thì không lưu. Danh sách lưu ở
 `~/.config/sec-tools/saved-dirs` (Windows: `%APPDATA%\sec-tools\saved-dirs`),
 mỗi dòng một thư mục. Mở lại `sec-tools` vẫn bắt đầu ở thư mục terminal đang đứng;
 danh sách chỉ để chọn nhanh.

@@ -1,6 +1,6 @@
 //! k9s-style terminal UI: pick a tool, pick an action, fill in the form, run.
 
-use crate::places::{self, Pane, Picker};
+use crate::places::{self, Pane, Picker, Target};
 use crate::registry::{self, Action, Kind, Run, Tool};
 use crate::update;
 use anyhow::Result;
@@ -112,7 +112,7 @@ enum Screen {
     Actions,
     Form,
     Output,
-    /// Change the folder the app works in.
+    /// The folder picker: change the folder the app works in, or fill in a path field.
     Dir,
 }
 
@@ -177,10 +177,12 @@ struct App {
     update_yes: bool,
     /// Set when the user accepted the update: install this version on exit.
     install_update: Option<String>,
-    /// The "change dir" screen, while it is open.
+    /// The folder picker, while it is open.
     picker: Option<Picker>,
     /// The screen it was opened from, to go back to.
     dir_back: Screen,
+    /// Where the saved folders are kept.
+    saved_dirs: Option<std::path::PathBuf>,
     quit: bool,
 }
 
@@ -205,12 +207,14 @@ impl App {
             install_update: None,
             picker: None,
             dir_back: Screen::Tools,
+            saved_dirs: places::file().ok(),
             quit: false,
         }
     }
 
-    fn open_picker(&mut self) {
-        self.picker = Some(Picker::new(places::file().ok()));
+    /// Open the folder picker; `from` is where to start (empty: the current folder).
+    fn open_picker(&mut self, target: Target, from: &str) {
+        self.picker = Some(Picker::new(self.saved_dirs.clone(), target, from));
         self.dir_back = self.screen;
         self.screen = Screen::Dir;
     }
@@ -223,8 +227,21 @@ impl App {
                 self.picker = None;
                 self.screen = self.dir_back;
             }
+            places::Done::Picked(path) => {
+                // Only a form opens the picker for a field.
+                if let Some(value) = self.values.get_mut(self.field) {
+                    *value = path.display().to_string();
+                }
+                self.picker = None;
+                self.screen = self.dir_back;
+            }
             places::Done::Quit => self.quit = true,
         }
+    }
+
+    /// The field being edited takes a path.
+    fn on_path_field(&self) -> bool {
+        self.screen == Screen::Form && self.cur_action().fields[self.field].kind.is_path()
     }
 
     fn notify_update(&mut self, version: String) {
@@ -285,7 +302,7 @@ impl App {
             KeyCode::Char('q') => self.quit = true,
             // Ask again after an earlier "No".
             KeyCode::Char('u') if self.update.is_some() => self.update_popup = true,
-            KeyCode::Char('d') => self.open_picker(),
+            KeyCode::Char('d') => self.open_picker(Target::Cwd, ""),
             KeyCode::Down | KeyCode::Char('j') => *sel = (*sel + 1) % len,
             KeyCode::Up | KeyCode::Char('k') => *sel = (*sel + len - 1) % len,
             KeyCode::Home | KeyCode::Char('g') => *sel = 0,
@@ -418,7 +435,7 @@ impl App {
             Kind::Toggle => return,
             // A hidden value cannot be edited in place: the paste is the new value.
             Kind::Secret => value.clear(),
-            Kind::Text => {}
+            Kind::Text | Kind::Folder | Kind::FolderOrZip => {}
         }
         value.extend(text.chars().filter(|c| !c.is_control()));
     }
@@ -426,8 +443,16 @@ impl App {
     fn on_form_key(&mut self, key: KeyEvent) {
         let fields = self.cur_action().fields;
         let len = fields.len();
-        let toggle = fields[self.field].kind == Kind::Toggle;
-        let secret = fields[self.field].kind == Kind::Secret;
+        let kind = fields[self.field].kind;
+        let toggle = kind == Kind::Toggle;
+        let secret = kind == Kind::Secret;
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        // Ctrl-O (or F2) on a path field: pick the path in the folder browser.
+        if kind.is_path() && (key.code == KeyCode::F(2) || (ctrl && key.code == KeyCode::Char('o'))) {
+            let from = self.values[self.field].clone();
+            self.open_picker(Target::Field { files: kind == Kind::FolderOrZip }, &from);
+            return;
+        }
         let value = &mut self.values[self.field];
         match key.code {
             KeyCode::Esc => self.screen = Screen::Actions,
@@ -437,7 +462,8 @@ impl App {
             KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right if toggle => {
                 *value = (value != "true").to_string();
             }
-            KeyCode::Char(c) if !toggle => value.push(c),
+            // Other control keys type nothing.
+            KeyCode::Char(c) if !toggle && !ctrl => value.push(c),
             // What is hidden cannot be corrected letter by letter.
             KeyCode::Backspace if secret => value.clear(),
             KeyCode::Backspace if !toggle => {
@@ -480,19 +506,40 @@ impl App {
             Screen::Actions => {
                 &[("↑/↓ j/k", "Move"), ("enter", "Select"), ("d", "Change dir"), ("esc", "Back"), ("q", "Quit")]
             }
-            Screen::Dir if self.picker.as_ref().is_some_and(|p| p.pane == Pane::Saved) => &[
+            Screen::Dir if self.picker_is(Target::Cwd, Pane::Saved) => &[
                 ("↑/↓ j/k", "Move"),
                 ("enter", "Go there"),
                 ("d/del", "Remove saved"),
                 ("tab", "Browse"),
                 ("esc", "Back"),
             ],
-            Screen::Dir => &[
+            Screen::Dir if self.picker_is(Target::Cwd, Pane::Browse) => &[
                 ("enter", "Open / go to ./"),
                 ("space", "Go there"),
                 ("s", "Save, stay here"),
                 ("←/h bksp", "Parent folder"),
                 ("tab/esc", "Saved / Back"),
+            ],
+            Screen::Dir if self.picker.as_ref().is_some_and(|p| p.pane == Pane::Saved) => &[
+                ("↑/↓ j/k", "Move"),
+                ("enter", "Use it"),
+                ("d/del", "Remove saved"),
+                ("tab", "Browse"),
+                ("esc", "Back"),
+            ],
+            Screen::Dir => &[
+                ("enter", "Open / use"),
+                ("space", "Use this"),
+                ("s", "Save, stay here"),
+                ("←/h bksp", "Parent folder"),
+                ("tab/esc", "Saved / Back"),
+            ],
+            Screen::Form if self.on_path_field() => &[
+                ("↑/↓ tab", "Next field"),
+                ("ctrl-o/f2", "Browse"),
+                ("enter", "Run"),
+                ("esc", "Back"),
+                ("ctrl-c", "Quit"),
             ],
             Screen::Form => &[
                 ("↑/↓ tab", "Next field"),
@@ -507,6 +554,10 @@ impl App {
             Screen::Output => &[("↑/↓ j/k", "Scroll"), ("pgup/pgdn", "Page"), ("esc", "Back"), ("q", "Quit")],
         }
     }
+
+    fn picker_is(&self, target: Target, pane: Pane) -> bool {
+        self.picker.as_ref().is_some_and(|p| p.target == target && p.pane == pane)
+    }
 }
 
 fn draw(f: &mut Frame, app: &App) {
@@ -520,7 +571,7 @@ fn draw(f: &mut Frame, app: &App) {
         Screen::Output => draw_output(f, app, body),
         Screen::Dir => {
             if let Some(picker) = &app.picker {
-                draw_dir(f, picker, body);
+                draw_dir(f, picker, field_label(app), body);
             }
         }
     }
@@ -674,8 +725,17 @@ fn draw_table_in(
     f.render_stateful_widget(table, area, &mut state);
 }
 
+/// The label of the field the picker fills in, if it is filling one in.
+fn field_label(app: &App) -> Option<&'static str> {
+    match app.picker.as_ref()?.target {
+        Target::Cwd => None,
+        Target::Field { .. } => app.cur_action().fields.get(app.field).map(|f| f.label),
+    }
+}
+
 /// Saved folders on the left, the folder browser on the right, a note below.
-fn draw_dir(f: &mut Frame, p: &Picker, area: Rect) {
+/// `field`: the label of the form field being filled in, if any.
+fn draw_dir(f: &mut Frame, p: &Picker, field: Option<&str>, area: Rect) {
     let [panes, note] = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).areas(area);
     let [left, right] = Layout::horizontal([Constraint::Percentage(40), Constraint::Percentage(60)]).areas(panes);
     let framed = |block: Block<'static>, active: bool| {
@@ -718,30 +778,41 @@ fn draw_dir(f: &mut Frame, p: &Picker, area: Rect) {
         Some(at) => tail(&at.display().to_string(), right.width.saturating_sub(12) as usize),
         None => "drives".to_string(),
     };
-    let folders = p.rows.iter().filter(|r| matches!(r, places::Row::Dir { .. })).count();
-    let block = framed(panel(&title, Some(folders), AQUA), !saved_on);
+    let entries = p.rows.iter().filter(|r| matches!(r, places::Row::Dir { .. } | places::Row::File { .. })).count();
+    let block = framed(panel(&title, Some(entries), AQUA), !saved_on);
+    let here = if field.is_some() { "use this folder" } else { "pick this folder" };
     let rows = p
         .rows
         .iter()
         .map(|r| match r {
-            places::Row::Here => Row::new(["./", "pick this folder"]).style(Style::new().fg(Color::Green)),
+            places::Row::Here => Row::new(["./", here]).style(Style::new().fg(Color::Green)),
             places::Row::Up => Row::new(["../", ""]),
             places::Row::Dir { name, .. } => Row::new([format!("{name}/"), String::new()]),
+            places::Row::File { name, .. } => Row::new([name.clone(), String::new()]).style(Style::new().fg(Color::White)),
         })
         .collect();
     let hidden = if p.hidden { "HIDDEN SHOWN <.>" } else { "<.> hidden" };
     draw_table_in(f, right, block, &["NAME", hidden], rows, &[Constraint::Min(10), Constraint::Length(18)], p.row, !saved_on);
 
+    let help = match (field, saved_on) {
+        (None, true) => " Folders picked before, newest first. Enter works there; d removes it from this list only.".to_string(),
+        (None, false) => {
+            " Enter opens a folder; Space (or Enter on ./) goes there; s saves it to the list and stays. Paste a path to jump."
+                .to_string()
+        }
+        (Some(label), true) => format!(" {label}: Enter puts the saved folder in the field; d removes it from this list only."),
+        (Some(label), false) => {
+            let what = if p.files_allowed() {
+                "Enter opens a folder or picks a zip"
+            } else {
+                "Enter opens a folder"
+            };
+            format!(" {label}: {what}; Space (or Enter on ./) puts the folder in the field; s saves it. Paste a path to jump.")
+        }
+    };
     let line = match &p.note {
         Some(n) => Line::styled(format!(" {}", n.text), Style::new().fg(if n.error { Color::Red } else { Color::Green })),
-        None if saved_on => Line::styled(
-            " Folders picked before, newest first. Enter works there; d removes it from this list only.",
-            Style::new().fg(DIM),
-        ),
-        None => Line::styled(
-            " Enter opens a folder; Space (or Enter on ./) goes there; s saves it to the list and stays. Paste a path to jump.",
-            Style::new().fg(DIM),
-        ),
+        None => Line::styled(help, Style::new().fg(DIM)),
     };
     f.render_widget(Paragraph::new(line), note);
 }
@@ -799,7 +870,7 @@ fn draw_form(f: &mut Frame, app: &App, area: Rect) {
                 let on = app.values[i] == "true";
                 spans.push(Span::raw(if on { "[x] on" } else { "[ ] off" }));
             }
-            Kind::Text | Kind::Secret => {
+            Kind::Text | Kind::Secret | Kind::Folder | Kind::FolderOrZip => {
                 let value = &app.values[i];
                 spans.push(Span::raw(match field.kind {
                     // Never on screen: only how much was entered.
@@ -810,6 +881,9 @@ fn draw_form(f: &mut Frame, app: &App, area: Rect) {
                 }));
                 if selected {
                     spans.push(Span::styled(" ", Style::new().bg(Color::White)));
+                }
+                if selected && field.kind.is_path() {
+                    spans.push(Span::styled("   <ctrl-o> browse", Style::new().fg(BLUE)));
                 }
             }
         }
@@ -848,7 +922,7 @@ fn draw_crumbs(f: &mut Frame, app: &App, area: Rect) {
         names.push("output");
     }
     if app.screen == Screen::Dir {
-        names.push("dir");
+        names.push(field_label(app).unwrap_or("dir"));
     }
     let last = names.len() - 1;
     let mut spans = Vec::new();
@@ -1261,6 +1335,56 @@ mod tests {
         assert!(screen_text(&app).contains("Removed"));
         press(&mut app, KeyCode::Esc);
         assert_eq!(app.screen, Screen::Tools);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ctrl_o_on_a_path_field_picks_a_zip_or_a_folder_into_it() {
+        let root = std::env::temp_dir().join(format!("sec-tools-fieldpick-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("out")).unwrap();
+        std::fs::write(root.join("a.zip"), b"").unwrap();
+        let mut app = pack_form();
+        // Its own saved list, apart from the dir picker test.
+        app.saved_dirs = Some(root.join("conf/saved-dirs"));
+        let ctrl_o = KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL);
+
+        // The cookie field takes no path: Ctrl-O does nothing there, and types nothing.
+        app.values[0].clear();
+        app.on_key(ctrl_o);
+        assert_eq!((app.screen, app.values[0].as_str()), (Screen::Form, ""));
+
+        // Input takes a zip or a folder.
+        press(&mut app, KeyCode::Down);
+        assert!(screen_text(&app).contains("<ctrl-o> browse"));
+        app.on_key(ctrl_o);
+        assert_eq!(app.screen, Screen::Dir);
+        assert_eq!(app.picker.as_ref().unwrap().target, Target::Field { files: true });
+        app.on_paste(&root.display().to_string());
+        let text = screen_text(&app);
+        assert!(text.contains("<Input>") && text.contains("a.zip") && text.contains("out/"), "{text}");
+        press(&mut app, KeyCode::End); // rows: ./ ../ out/ a.zip
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.screen, Screen::Form);
+        assert_eq!(app.values[1], root.join("a.zip").display().to_string());
+
+        // Output takes a folder: it opens where the field points, F2 works too.
+        press(&mut app, KeyCode::Down);
+        app.values[2] = root.join("out").display().to_string();
+        press(&mut app, KeyCode::F(2));
+        let picker = app.picker.as_ref().unwrap();
+        assert_eq!(picker.target, Target::Field { files: false });
+        assert_eq!(picker.at.as_deref(), Some(root.join("out").as_path()));
+        press(&mut app, KeyCode::Left); // up to root, out/ highlighted
+        press(&mut app, KeyCode::Char(' '));
+        assert_eq!(app.screen, Screen::Form);
+        assert_eq!(app.values[2], root.join("out").display().to_string());
+        assert_eq!(places::load_from(&root.join("conf/saved-dirs")), [root.join("out")]);
+
+        // Esc leaves the field as it was.
+        app.on_key(ctrl_o);
+        press(&mut app, KeyCode::Esc);
+        assert_eq!((app.screen, app.values[2].clone()), (Screen::Form, root.join("out").display().to_string()));
         let _ = std::fs::remove_dir_all(&root);
     }
 
