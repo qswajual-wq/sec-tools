@@ -408,11 +408,12 @@ mod tests {
         let mut list = vec![PathBuf::from("/a"), PathBuf::from("/b")];
         remember(&mut list, Path::new("/b"));
         assert_eq!(list, [PathBuf::from("/b"), PathBuf::from("/a")]);
-        for i in 0..30 {
+        let extra = MAX_SAVED + 10;
+        for i in 0..extra {
             remember(&mut list, &PathBuf::from(format!("/n{i}")));
         }
         assert_eq!(list.len(), MAX_SAVED);
-        assert_eq!(list[0], PathBuf::from("/n29"));
+        assert_eq!(list[0], PathBuf::from(format!("/n{}", extra - 1)));
     }
 
     #[test]
