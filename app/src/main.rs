@@ -13,10 +13,16 @@ use std::time::Duration;
 /// A collection of small CLI tools. Run without arguments to open the
 /// terminal UI and pick a tool, or call a tool directly.
 #[derive(Parser)]
-#[command(name = "sec-tools", version, about)]
+#[command(name = "sec-tools", version, about, args_conflicts_with_subcommands = true)]
 struct Cli {
     #[command(subcommand)]
     cmd: Option<Cmd>,
+    /// Dev check of the self-update: download release VERSION (default: the
+    /// latest), check it and put it in place of this binary, but never run the
+    /// new binary; print its path and SHA-256 instead. The old one is kept as
+    /// <name>.old
+    #[arg(long, hide = true, value_name = "VERSION", num_args = 0..=1)]
+    dry_run_update: Option<Option<String>>,
 }
 
 #[derive(Subcommand)]
@@ -162,6 +168,9 @@ static NEVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let (mut out, mut err) = (io::stdout(), io::stderr());
+    if let Some(version) = cli.dry_run_update {
+        return update::dry_run_update(version, &mut out);
+    }
     match cli.cmd {
         None if out.is_terminal() => tui::run(),
         None => {

@@ -1,6 +1,6 @@
 [package]
 name = "sec-tools"
-version = "0.1.11"
+version = "0.1.12"
 edition = "2021"
 description = "Terminal launcher for the sec-tools collection"
 license = "MIT"
@@ -17,4 +17,5 @@ dlwatch = { path = "../tools/dlwatch" }
 ichigo = { path = "../tools/ichigo" }
 clap = { version = "4", features = ["derive"] }
 ratatui = "0.30"
+sha2 = "0.10"
 zipsort = { path = "../tools/zipsort" }

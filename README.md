@@ -25,7 +25,9 @@ và mạng). Nếu có bản mới hơn bản đang cài, một bảng hỏi "Up
 - **No** (`n` hoặc `Esc`): bỏ qua. Nhấn `u` ở màn hình danh sách để hỏi lại.
 
 Tự cập nhật cần `curl`, `tar` và quyền ghi vào thư mục chứa binary; nếu lỗi thì
-bản đang cài được giữ nguyên. Tắt việc kiểm tra bằng biến môi trường
+bản đang cài được giữ nguyên. File tải về được so với mã SHA-256 mà release đăng
+kèm (`<tên file>.sha256`); các release cũ chưa có file này thì bỏ qua bước so.
+Thay xong, bản mới được mở ngay trong terminal đó. Tắt việc kiểm tra bằng biến môi trường
 `SEC_TOOLS_NO_UPDATE_CHECK=1`.
 
 Mỗi lần mở, giao diện cũng kiểm tra token đăng nhập (xem [Tool: auth](#tool-auth)).
@@ -290,6 +292,27 @@ cargo build --release -p sec-tools
 cargo test --workspace
 cargo clippy --workspace -- -D warnings
 ```
+
+### Thử phần tự cập nhật mà không chạy bản mới
+
+Cờ ẩn `--dry-run-update` chạy đủ các bước cập nhật: tải, so SHA-256, giải nén,
+thay file. Chỉ bỏ bước chạy file mới (cả bước kiểm tra `--version` lẫn bước mở
+bản mới), thay vào đó in đường dẫn và SHA-256 của file mới. Tiện khi Windows Smart
+App Control chặn file chưa ký.
+
+```sh
+sec-tools --dry-run-update          # bản mới nhất trên GitHub Releases
+sec-tools --dry-run-update 0.1.11   # một bản cụ thể, kể cả bản đang cài
+```
+
+File được thay **thật**: binary cũ được giữ lại thành `sec-tools.old` ngay
+cạnh nó, muốn quay lại thì đổi tên về như cũ. Muốn khỏi đụng bản đang cài thì chạy bằng binary dựng ở
+`target/debug/`: `cargo run -- --dry-run-update`.
+
+Phần "bản mới chạy lên, bản cũ thoát theo mã thoát của nó" có unit test riêng
+trong `app/src/update.rs`. Test dùng một chương trình có sẵn trên máy làm "bản mới"
+giả: `cmd.exe` của Windows (Microsoft đã ký, nên Smart App Control không chặn),
+`/bin/sh` trên Linux/macOS.
 
 ### Thêm tool mới
 

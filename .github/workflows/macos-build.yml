@@ -30,11 +30,14 @@ jobs:
         run: |
           cargo build --release --locked -p sec-tools --target aarch64-apple-darwin
           tar -czf sec-tools-aarch64-apple-darwin.tar.gz -C target/aarch64-apple-darwin/release sec-tools
+          shasum -a 256 sec-tools-aarch64-apple-darwin.tar.gz > sec-tools-aarch64-apple-darwin.tar.gz.sha256
       - name: Publish Apple Silicon
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag }}
-          files: sec-tools-aarch64-apple-darwin.tar.gz
+          files: |
+            sec-tools-aarch64-apple-darwin.tar.gz
+            sec-tools-aarch64-apple-darwin.tar.gz.sha256
 
       # Intel is cross-compiled here; GitHub no longer offers the macos-13
       # Intel runners. Best effort: a failure does not fail the release.
@@ -44,10 +47,13 @@ jobs:
         run: |
           cargo build --release --locked -p sec-tools --target x86_64-apple-darwin
           tar -czf sec-tools-x86_64-apple-darwin.tar.gz -C target/x86_64-apple-darwin/release sec-tools
+          shasum -a 256 sec-tools-x86_64-apple-darwin.tar.gz > sec-tools-x86_64-apple-darwin.tar.gz.sha256
       - name: Publish Intel
         if: steps.intel.outcome == 'success'
         continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag }}
-          files: sec-tools-x86_64-apple-darwin.tar.gz
+          files: |
+            sec-tools-x86_64-apple-darwin.tar.gz
+            sec-tools-x86_64-apple-darwin.tar.gz.sha256
