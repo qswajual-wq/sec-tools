@@ -352,7 +352,7 @@ fn optional_path(raw: &str) -> Option<PathBuf> {
 }
 
 /// Turn typed text into a path, expanding a leading `~`.
-fn path(raw: &str, label: &str) -> Result<PathBuf> {
+pub(crate) fn path(raw: &str, label: &str) -> Result<PathBuf> {
     let raw = raw.trim();
     if raw.is_empty() {
         bail!("{label} must not be empty");

@@ -1,5 +1,6 @@
 //! k9s-style terminal UI: pick a tool, pick an action, fill in the form, run.
 
+use crate::places::{self, Pane, Picker};
 use crate::registry::{self, Action, Kind, Run, Tool};
 use crate::update;
 use anyhow::Result;
@@ -111,6 +112,8 @@ enum Screen {
     Actions,
     Form,
     Output,
+    /// Change the folder the app works in.
+    Dir,
 }
 
 /// Most lines kept from an action that runs for days.
@@ -174,6 +177,10 @@ struct App {
     update_yes: bool,
     /// Set when the user accepted the update: install this version on exit.
     install_update: Option<String>,
+    /// The "change dir" screen, while it is open.
+    picker: Option<Picker>,
+    /// The screen it was opened from, to go back to.
+    dir_back: Screen,
     quit: bool,
 }
 
@@ -196,7 +203,27 @@ impl App {
             update_popup: false,
             update_yes: true,
             install_update: None,
+            picker: None,
+            dir_back: Screen::Tools,
             quit: false,
+        }
+    }
+
+    fn open_picker(&mut self) {
+        self.picker = Some(Picker::new(places::file().ok()));
+        self.dir_back = self.screen;
+        self.screen = Screen::Dir;
+    }
+
+    fn on_dir_key(&mut self, key: KeyEvent) {
+        let Some(picker) = &mut self.picker else { return };
+        match picker.on_key(key) {
+            places::Done::Stay => {}
+            places::Done::Back => {
+                self.picker = None;
+                self.screen = self.dir_back;
+            }
+            places::Done::Quit => self.quit = true,
         }
     }
 
@@ -247,6 +274,7 @@ impl App {
             Screen::Actions => self.on_list_key(key, self.cur_tool().actions.len()),
             Screen::Form => self.on_form_key(key),
             Screen::Output => self.on_output_key(key),
+            Screen::Dir => self.on_dir_key(key),
         }
     }
 
@@ -257,6 +285,7 @@ impl App {
             KeyCode::Char('q') => self.quit = true,
             // Ask again after an earlier "No".
             KeyCode::Char('u') if self.update.is_some() => self.update_popup = true,
+            KeyCode::Char('d') => self.open_picker(),
             KeyCode::Down | KeyCode::Char('j') => *sel = (*sel + 1) % len,
             KeyCode::Up | KeyCode::Char('k') => *sel = (*sel + len - 1) % len,
             KeyCode::Home | KeyCode::Char('g') => *sel = 0,
@@ -372,7 +401,15 @@ impl App {
 
     /// Pasted text goes into the field being edited; anything else ignores it.
     fn on_paste(&mut self, text: &str) {
-        if self.update_popup || self.screen != Screen::Form {
+        if self.update_popup {
+            return;
+        }
+        if let (Screen::Dir, Some(picker)) = (self.screen, &mut self.picker) {
+            // A pasted path opens that folder in the browser.
+            picker.jump(text.trim());
+            return;
+        }
+        if self.screen != Screen::Form {
             return;
         }
         let kind = self.cur_action().fields[self.field].kind;
@@ -439,8 +476,24 @@ impl App {
 
     fn hints(&self) -> &'static [(&'static str, &'static str)] {
         match self.screen {
-            Screen::Tools => &[("↑/↓ j/k", "Move"), ("enter", "Open tool"), ("q", "Quit")],
-            Screen::Actions => &[("↑/↓ j/k", "Move"), ("enter", "Select"), ("esc", "Back"), ("q", "Quit")],
+            Screen::Tools => &[("↑/↓ j/k", "Move"), ("enter", "Open tool"), ("d", "Change dir"), ("q", "Quit")],
+            Screen::Actions => {
+                &[("↑/↓ j/k", "Move"), ("enter", "Select"), ("d", "Change dir"), ("esc", "Back"), ("q", "Quit")]
+            }
+            Screen::Dir if self.picker.as_ref().is_some_and(|p| p.pane == Pane::Saved) => &[
+                ("↑/↓ j/k", "Move"),
+                ("enter", "Go there"),
+                ("d/del", "Remove saved"),
+                ("tab", "Browse"),
+                ("esc", "Back"),
+            ],
+            Screen::Dir => &[
+                ("enter", "Open / pick ."),
+                ("space", "Pick this"),
+                ("←/h bksp", "Parent folder"),
+                ("tab", "Saved"),
+                ("esc", "Back"),
+            ],
             Screen::Form => &[
                 ("↑/↓ tab", "Next field"),
                 ("space", "Toggle"),
@@ -465,6 +518,11 @@ fn draw(f: &mut Frame, app: &App) {
         Screen::Actions => draw_actions(f, app, body),
         Screen::Form => draw_form(f, app, body),
         Screen::Output => draw_output(f, app, body),
+        Screen::Dir => {
+            if let Some(picker) = &app.picker {
+                draw_dir(f, picker, body);
+            }
+        }
     }
     draw_crumbs(f, app, crumbs);
     if app.update_popup {
@@ -517,13 +575,8 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
     let [info, hints, logo] =
         Layout::horizontal([Constraint::Length(40), Constraint::Min(10), Constraint::Length(logo_w)]).areas(area);
 
-    // Keep the tail of a long path: it is the part that tells folders apart.
-    let mut cwd = std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
-    let room = info.width.saturating_sub(12) as usize;
-    let len = cwd.chars().count();
-    if len > room {
-        cwd = format!("…{}", cwd.chars().skip(len + 1 - room).collect::<String>());
-    }
+    let cwd = std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
+    let cwd = tail(&cwd, info.width.saturating_sub(12) as usize);
     let kv = |k: &'static str, v: String| {
         Line::from(vec![
             Span::styled(format!(" {k:<9}"), Style::new().fg(ORANGE)),
@@ -562,6 +615,15 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
     }
 }
 
+/// Keep the tail of a long path: it is the part that tells folders apart.
+fn tail(text: &str, room: usize) -> String {
+    let len = text.chars().count();
+    if len <= room {
+        return text.to_string();
+    }
+    format!("…{}", text.chars().skip(len + 1 - room.max(1)).collect::<String>())
+}
+
 /// Bordered panel with a centered k9s-like title: ` name[count] `.
 fn panel(name: &str, count: Option<usize>, color: Color) -> Block<'static> {
     let mut title = vec![
@@ -581,15 +643,107 @@ fn panel(name: &str, count: Option<usize>, color: Color) -> Block<'static> {
 }
 
 fn draw_table(f: &mut Frame, area: Rect, block: Block, head: &[&'static str], rows: Vec<Row>, widths: &[Constraint], sel: usize) {
+    draw_table_in(f, area, block, head, rows, widths, sel, true);
+}
+
+/// A table; the selected row is shown dimmed when the table does not have the keyboard.
+#[allow(clippy::too_many_arguments)]
+fn draw_table_in(
+    f: &mut Frame,
+    area: Rect,
+    block: Block,
+    head: &[&'static str],
+    rows: Vec<Row>,
+    widths: &[Constraint],
+    sel: usize,
+    active: bool,
+) {
     let header = Row::new(head.iter().map(|h| Cell::from(*h)))
         .style(Style::new().add_modifier(Modifier::BOLD));
+    let highlight = if active {
+        Style::new().bg(AQUA).fg(Color::Black).add_modifier(Modifier::BOLD)
+    } else {
+        Style::new().bg(DIM).fg(Color::Black)
+    };
     let table = Table::new(rows, widths.iter().copied())
         .header(header)
         .block(block)
         .style(Style::new().fg(AQUA))
-        .row_highlight_style(Style::new().bg(AQUA).fg(Color::Black).add_modifier(Modifier::BOLD));
+        .row_highlight_style(highlight);
     let mut state = TableState::default().with_selected(Some(sel));
     f.render_stateful_widget(table, area, &mut state);
+}
+
+/// Saved folders on the left, the folder browser on the right, a note below.
+fn draw_dir(f: &mut Frame, p: &Picker, area: Rect) {
+    let [panes, note] = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).areas(area);
+    let [left, right] = Layout::horizontal([Constraint::Percentage(40), Constraint::Percentage(60)]).areas(panes);
+    let framed = |block: Block<'static>, active: bool| {
+        if active {
+            block.border_style(Style::new().fg(ORANGE))
+        } else {
+            block
+        }
+    };
+
+    let saved_on = p.pane == Pane::Saved;
+    let block = framed(panel("saved", Some(p.saved.len()), AQUA), saved_on);
+    if p.saved.is_empty() {
+        let text = Paragraph::new(vec![
+            Line::raw(""),
+            Line::styled(" No saved folders yet.", Style::new().fg(DIM)),
+            Line::styled(" Pick a folder on the right: it is kept here.", Style::new().fg(DIM)),
+        ]);
+        f.render_widget(text.wrap(Wrap { trim: false }).block(block), left);
+    } else {
+        let cwd = std::env::current_dir().ok();
+        let room = left.width.saturating_sub(6) as usize;
+        let rows = p
+            .saved
+            .iter()
+            .map(|dir| {
+                let mark = if cwd.as_ref() == Some(dir) { "*" } else { " " };
+                if dir.is_dir() {
+                    Row::new([mark.to_string(), tail(&dir.display().to_string(), room)])
+                } else {
+                    let text = tail(&format!("{} (gone)", dir.display()), room);
+                    Row::new([mark.to_string(), text]).style(Style::new().fg(DIM))
+                }
+            })
+            .collect();
+        draw_table_in(f, left, block, &["", "FOLDER"], rows, &[Constraint::Length(1), Constraint::Min(5)], p.saved_sel, saved_on);
+    }
+
+    let title = match &p.at {
+        Some(at) => tail(&at.display().to_string(), right.width.saturating_sub(12) as usize),
+        None => "drives".to_string(),
+    };
+    let folders = p.rows.iter().filter(|r| matches!(r, places::Row::Dir { .. })).count();
+    let block = framed(panel(&title, Some(folders), AQUA), !saved_on);
+    let rows = p
+        .rows
+        .iter()
+        .map(|r| match r {
+            places::Row::Here => Row::new(["./", "pick this folder"]).style(Style::new().fg(Color::Green)),
+            places::Row::Up => Row::new(["../", ""]),
+            places::Row::Dir { name, .. } => Row::new([format!("{name}/"), String::new()]),
+        })
+        .collect();
+    let hidden = if p.hidden { "HIDDEN SHOWN <.>" } else { "<.> hidden" };
+    draw_table_in(f, right, block, &["NAME", hidden], rows, &[Constraint::Min(10), Constraint::Length(18)], p.row, !saved_on);
+
+    let line = match &p.note {
+        Some(n) => Line::styled(format!(" {}", n.text), Style::new().fg(if n.error { Color::Red } else { Color::Green })),
+        None if saved_on => Line::styled(
+            " Folders picked before, newest first. Enter works there; d removes it from this list only.",
+            Style::new().fg(DIM),
+        ),
+        None => Line::styled(
+            " Enter opens a folder, Enter on ./ or Space picks it. Paste a path to jump there.",
+            Style::new().fg(DIM),
+        ),
+    };
+    f.render_widget(Paragraph::new(line), note);
 }
 
 fn draw_tools(f: &mut Frame, app: &App, area: Rect) {
@@ -682,14 +836,19 @@ fn draw_output(f: &mut Frame, app: &App, area: Rect) {
 
 fn draw_crumbs(f: &mut Frame, app: &App, area: Rect) {
     let mut names = vec!["tools"];
-    if app.screen != Screen::Tools {
+    // The dir screen sits on top of the screen it was opened from.
+    let under = if app.screen == Screen::Dir { app.dir_back } else { app.screen };
+    if under != Screen::Tools {
         names.push(app.cur_tool().name);
     }
-    if matches!(app.screen, Screen::Form | Screen::Output) {
+    if matches!(under, Screen::Form | Screen::Output) {
         names.push(app.cur_action().name);
     }
-    if app.screen == Screen::Output {
+    if under == Screen::Output {
         names.push("output");
+    }
+    if app.screen == Screen::Dir {
+        names.push("dir");
     }
     let last = names.len() - 1;
     let mut spans = Vec::new();
@@ -1056,6 +1215,53 @@ mod tests {
         assert!(screen_text(&app).contains("Not logged in."));
         press(&mut app, KeyCode::Esc);
         assert_eq!(app.screen, Screen::Actions);
+    }
+
+    #[test]
+    fn d_picks_a_folder_to_work_in_keeps_it_and_can_forget_it() {
+        let saved_file = own_config_dir().join("saved-dirs");
+        let _ = std::fs::remove_file(&saved_file);
+        let root = std::env::temp_dir().join(format!("sec-tools-dirpick-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for d in ["alpha", "beta", ".hidden"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        let before = std::env::current_dir().unwrap();
+
+        let mut app = App::new();
+        press(&mut app, KeyCode::Char('d'));
+        assert_eq!(app.screen, Screen::Dir);
+        assert_eq!(app.picker.as_ref().unwrap().pane, Pane::Browse, "nothing saved yet");
+        app.on_paste(&format!("{}\n", root.display()));
+        let text = screen_text(&app);
+        assert!(text.contains("alpha/") && text.contains("beta/") && !text.contains(".hidden/"), "{text}");
+        press(&mut app, KeyCode::Char('.'));
+        assert!(screen_text(&app).contains(".hidden/"));
+        press(&mut app, KeyCode::Char('.'));
+
+        // ./, ../, alpha: open alpha, then pick it with Enter on ./
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.picker.as_ref().unwrap().at.as_deref(), Some(root.join("alpha").as_path()));
+        press(&mut app, KeyCode::Enter);
+        let now = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&before).unwrap();
+        assert_eq!(now.canonicalize().unwrap(), root.join("alpha").canonicalize().unwrap());
+        assert_eq!(app.screen, Screen::Tools);
+        assert_eq!(places::load_from(&saved_file), [root.join("alpha")]);
+
+        // Next time it is offered first; d removes it from the list only.
+        press(&mut app, KeyCode::Char('d'));
+        assert_eq!(app.picker.as_ref().unwrap().pane, Pane::Saved);
+        assert!(screen_text(&app).contains("saved[1]"));
+        press(&mut app, KeyCode::Char('d'));
+        assert!(places::load_from(&saved_file).is_empty());
+        assert!(root.join("alpha").is_dir(), "the folder itself stays");
+        assert!(screen_text(&app).contains("Removed"));
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.screen, Screen::Tools);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

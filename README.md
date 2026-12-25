@@ -14,6 +14,7 @@ chọn hành động, điền tham số rồi nhấn Enter để chạy.
 | `Tab` | Sang ô nhập kế tiếp (trong form) |
 | Dán (`Ctrl-Shift-V`) | Dán vào ô đang nhập (trong form) |
 | `Space` | Bật/tắt ô dạng công tắc (trong form) |
+| `d` | Đổi thư mục làm việc (ở danh sách tool / action), xem [bên dưới](#đổi-thư-mục-làm-việc) |
 | `Esc` | Quay lại |
 | `q` / `Ctrl-C` | Thoát (trong form chỉ `Ctrl-C`, vì `q` là ký tự nhập) |
 
@@ -35,6 +36,27 @@ Nếu không liên lạc được server (mất mạng) thì giao diện vẫn m
 bước này bằng `SEC_TOOLS_NO_LOGIN_CHECK=1`. Gọi tool trực tiếp thì không kiểm tra.
 
 Mỗi tool cũng gọi trực tiếp được, tiện cho script: `sec-tools <tool> ...`.
+
+### Đổi thư mục làm việc
+
+Dòng `Dir:` ở góc trên là thư mục app đang đứng: các đường dẫn tương đối (`.`,
+`./sorted`, ...) và ô "Move to" để trống của `dlwatch` đều tính từ đây. Nhấn `d`
+ở danh sách tool hoặc action để đổi. Màn hình chia hai bên:
+
+- **Bên phải: duyệt thư mục.** `Enter` mở thư mục con, `←`/`h`/`Backspace` lên
+  thư mục cha. Chọn thư mục đang đứng bằng `Enter` ở dòng `./`, hoặc `Space` để
+  chọn ngay thư mục đang tô sáng mà không cần mở. `.` bật/tắt thư mục ẩn. Dán một
+  đường dẫn (`Ctrl-Shift-V`, nhận cả `~`) để nhảy thẳng tới đó. Trên Windows, đi
+  lên từ `C:\` sẽ ra danh sách ổ đĩa.
+- **Bên trái: thư mục đã lưu.** Mỗi thư mục đã chọn được lưu lại, mới dùng nhất
+  nằm trên cùng (tối đa 20). `Enter` để chuyển tới, `d` (hoặc `Delete`) để xoá
+  khỏi danh sách; thư mục thật không bị đụng tới. Thư mục không còn tồn tại hiện
+  chữ `(gone)`. Dấu `*` là thư mục đang đứng.
+
+`Tab` chuyển qua lại hai bên, `Esc` quay lại mà không đổi gì. Danh sách lưu ở
+`~/.config/sec-tools/saved-dirs` (Windows: `%APPDATA%\sec-tools\saved-dirs`),
+mỗi dòng một thư mục. Mở lại `sec-tools` vẫn bắt đầu ở thư mục terminal đang đứng;
+danh sách chỉ để chọn nhanh.
 
 ## Tool: zipsort
 

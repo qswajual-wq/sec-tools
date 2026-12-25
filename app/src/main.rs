@@ -1,4 +1,5 @@
 mod pack;
+mod places;
 mod registry;
 mod tui;
 mod update;
