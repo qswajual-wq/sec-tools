@@ -11,6 +11,7 @@ pub enum Key {
     Escape,
     F1,
     F2,
+    F12,
     /// Ctrl-U: empty the line.
     Clear,
 }
@@ -46,6 +47,7 @@ impl Keymap {
             0xff1b => return Some(Key::Escape),
             0xffbe => return Some(Key::F1),
             0xffbf => return Some(Key::F2),
+            0xffc9 => return Some(Key::F12),
             _ => {}
         }
         let c = to_char(sym)?;

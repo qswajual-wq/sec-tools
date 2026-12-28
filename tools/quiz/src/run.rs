@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 const LOOK_EVERY: Duration = Duration::from_secs(5);
 /// How long to wait when the keyboard cannot be taken, as on the lock screen.
 const BUSY_PAUSE: Duration = Duration::from_secs(60);
+/// No questions for this long after one was skipped for something urgent.
+const SKIP_PAUSE: Duration = Duration::from_secs(60 * 60);
 
 pub fn start(opts: &QuizOpts, password: &str, out: &mut dyn Write, stop: &AtomicBool) -> Result<()> {
     // Always leaves time to stop the tool between two questions.
@@ -66,6 +68,13 @@ pub fn start(opts: &QuizOpts, password: &str, out: &mut dyn Write, stop: &Atomic
                         "another program holds the keyboard"
                     }
                     End::Stopped => break,
+                    End::Skipped => {
+                        writeln!(out, "Skipped. No questions for {}.", minutes(SKIP_PAUSE))?;
+                        out.flush()?;
+                        (any_time, told) = (false, None);
+                        due = Instant::now() + SKIP_PAUSE;
+                        continue;
+                    }
                     end => {
                         match end {
                             End::Password => writeln!(out, "Unlocked with the password.")?,

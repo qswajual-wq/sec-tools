@@ -344,9 +344,11 @@ tắt hẳn phần này. Tên cửa sổ chỉ được đọc trên máy, khôn
 | `Enter` | Gửi câu trả lời |
 | `F2` | Bật/tắt gõ Telex (bộ gõ của máy không dùng được ở đây). Gõ không dấu Claude vẫn hiểu |
 | `Ctrl-U` | Xoá hết ô nhập |
-| `F1` | Mở máy bằng mật khẩu đăng nhập, khi có việc gấp |
+| `F12` | Có việc gấp: mở máy ngay, không cần mật khẩu, và nghỉ hỏi 60 phút |
+| `F1` | Mở máy bằng mật khẩu đăng nhập, các câu sau vẫn theo nhịp cũ |
 
-- Sai thì có gợi ý. Sai 3 lần thì hiện đáp án và chuyển sang câu khác.
+- Chỉ cần đúng ý chính tổng quát, không cần giống đáp án hay đủ mọi ý.
+- Sai thì có gợi ý, lần sau rõ hơn lần trước. Sai 3 lần thì hiện đáp án và chuyển sang câu khác.
 - **Không bị kẹt**: Claude không chấm được (mất mạng, hết lượt, quá 60 giây) thì hiện
   đáp án và cho mở máy. Tool bị tắt hay lỗi thì màn hình tự mở.
 - Micro đang được dùng (đang họp) hoặc máy đang khóa thì câu hỏi cũng hoãn lại. Micro Bluetooth không nhận ra được.

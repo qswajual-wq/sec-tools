@@ -39,6 +39,8 @@ pub enum End {
     Answered,
     /// Opened with the login password.
     Password,
+    /// Something urgent came up: opened with F12.
+    Skipped,
     /// Claude could not check the answer: never a reason to stay locked.
     NotChecked(String),
     /// Another program holds the keyboard; nothing was shown.
@@ -144,13 +146,17 @@ impl<'a> Round<'a> {
     }
 
     fn on_key(&mut self, key: Key, next: &mut dyn FnMut() -> Question) -> Option<End> {
+        // Works at any moment, also while the password is typed or Claude checks.
+        if key == Key::F12 {
+            return Some(End::Skipped);
+        }
         if let Some(typed) = &mut self.password {
             match key {
                 Key::Char(c) => typed.push(c),
                 Key::Backspace => drop(typed.pop()),
                 Key::Clear => typed.clear(),
                 Key::Escape | Key::F1 => self.password = None,
-                Key::F2 => {}
+                Key::F2 | Key::F12 => {}
                 Key::Enter => {
                     let typed = std::mem::take(typed);
                     self.password_note = match password::verify(&typed) {
@@ -194,9 +200,10 @@ impl<'a> Round<'a> {
         }
         let (tx, rx) = mpsc::channel();
         let (question, model, cancel) = (self.question.clone(), self.model.to_string(), Arc::clone(&self.cancel));
+        let attempt = self.tries + 1;
         thread::spawn(move || {
             // Nobody listens any more once the screen is open again.
-            let _ = tx.send(claude::grade(&question.question, &question.answer, &answer, &model, &cancel));
+            let _ = tx.send(claude::grade(&question, &answer, attempt, &model, &cancel));
         });
         self.verdict = Some(rx);
         self.phase = Phase::Checking;
@@ -298,7 +305,7 @@ impl<'a> Round<'a> {
             if !self.password_note.is_empty() {
                 para(&mut canvas, fonts, &self.password_note, &mut y, size, RED);
             }
-            "Enter: unlock    Esc: back to the question".to_string()
+            "Enter: unlock    Esc: back to the question    F12: urgent, skip".to_string()
         } else {
             for (color, text) in self.notes() {
                 para(&mut canvas, fonts, &text, &mut y, size, color);
@@ -309,7 +316,7 @@ impl<'a> Round<'a> {
                 Phase::Typing => format!("Enter: send    F2: Telex ({telex})    Ctrl-U: clear    "),
                 _ => String::new(),
             };
-            format!("{typing}F1: unlock with the login password")
+            format!("{typing}F1: login password    F12: urgent, skip")
         };
         y += step * 0.6;
         para(&mut canvas, fonts, &help, &mut y, size * 0.8, DIM);
@@ -482,6 +489,16 @@ mod tests {
         let mut round = Round::new(question("1"), "opus");
         judge(&mut round, Err(anyhow::anyhow!("no network")));
         assert_eq!(round.on_key(Key::Enter, &mut || question("2")), Some(End::NotChecked("no network".into())));
+    }
+
+    #[test]
+    fn f12_opens_the_screen_at_any_moment() {
+        let mut next = || question("2");
+        for prepare in [|_: &mut Round| {}, |r: &mut Round| r.phase = Phase::Checking, |r: &mut Round| r.password = Some("x".into())] {
+            let mut round = Round::new(question("1"), "opus");
+            prepare(&mut round);
+            assert_eq!(round.on_key(Key::F12, &mut next), Some(End::Skipped));
+        }
     }
 
     #[test]
