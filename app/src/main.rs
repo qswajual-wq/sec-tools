@@ -37,6 +37,40 @@ enum Cmd {
         #[command(subcommand)]
         cmd: AuthCmd,
     },
+    /// Study by force: lock the screen with a question from time to time
+    Quiz {
+        #[command(subcommand)]
+        cmd: QuizCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum QuizCmd {
+    /// Ask for the login password, then ask questions until stopped with Ctrl-C
+    Start {
+        /// Markdown, text or PDF file with the questions, or notes to make them from
+        file: PathBuf,
+        /// Shortest time between two questions, in minutes
+        #[arg(long, default_value_t = 20)]
+        min: u64,
+        /// Longest time between two questions, in minutes
+        #[arg(long, default_value_t = 40)]
+        max: u64,
+        /// Ask the first question right away
+        #[arg(long)]
+        now: bool,
+        /// Claude model that checks the answers
+        #[arg(long, default_value = quiz::DEFAULT_MODEL)]
+        model: String,
+    },
+    /// Show the questions found in a file, without locking anything
+    Check {
+        /// Markdown, text or PDF file
+        file: PathBuf,
+        /// Claude model that makes questions when the file has none
+        #[arg(long, default_value = quiz::DEFAULT_MODEL)]
+        model: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -211,6 +245,15 @@ fn main() -> Result<()> {
             ),
             AuthCmd::Status => auth::run_status(&mut out, &mut err),
             AuthCmd::Logout => auth::run_logout(&mut out, &mut err),
+        },
+        Some(Cmd::Quiz { cmd }) => match cmd {
+            QuizCmd::Start { file, min, max, now, model } => {
+                let password = rpassword::prompt_password("Login password of this computer: ")?;
+                let minutes = |m: u64| Duration::from_secs(m.saturating_mul(60));
+                let opts = quiz::QuizOpts { file, min: minutes(min), max: minutes(max), now, model };
+                quiz::run_start(&opts, &password, &mut out, &NEVER)
+            }
+            QuizCmd::Check { file, model } => quiz::run_check(&file, &model, &mut out, &NEVER),
         },
     }
 }

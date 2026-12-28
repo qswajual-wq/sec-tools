@@ -79,12 +79,82 @@ pub fn tools() -> &'static [Tool] {
     TOOLS
 }
 
-static TOOLS: &[Tool] = &[MANGA, AUTH];
+static TOOLS: &[Tool] = &[MANGA, QUIZ, AUTH];
 
 const MANGA: Tool = Tool {
     name: "manga",
     desc: "Manga zips: count images, pack into batches, split by pages, watch Downloads",
     actions: &[COUNT, PACK, SPLIT, WATCH],
+};
+
+const QUIZ: Tool = Tool {
+    name: "quiz",
+    desc: "Study by force: lock the screen with a question, Claude checks the answer",
+    actions: &[
+        Action {
+            name: "start",
+            desc: "Ask questions from time to time; stops when you leave",
+            fields: &[
+                Field {
+                    label: "Password",
+                    help: "Login password of this computer. Checked by the system, never saved",
+                    kind: Kind::Secret,
+                    default: "",
+                    saved: None,
+                },
+                QUESTIONS,
+                Field {
+                    label: "Min (min)",
+                    help: "Shortest time between two questions, in minutes",
+                    kind: Kind::Text,
+                    default: "20",
+                    saved: None,
+                },
+                Field {
+                    label: "Max (min)",
+                    help: "Longest time between two questions, in minutes",
+                    kind: Kind::Text,
+                    default: "40",
+                    saved: None,
+                },
+                Field {
+                    label: "Ask now",
+                    help: "On: the first question comes right away",
+                    kind: Kind::Toggle,
+                    default: "false",
+                    saved: None,
+                },
+            ],
+            run: Run::Live(|v, out, stop| {
+                let minutes = |raw: &str, label: &str| -> Result<Duration> {
+                    let n: u64 = raw.trim().parse().with_context(|| format!("{label} must be a whole number of minutes"))?;
+                    Ok(Duration::from_secs(n.saturating_mul(60)))
+                };
+                let opts = quiz::QuizOpts {
+                    file: path(&v[1], "Questions")?,
+                    min: minutes(&v[2], "Min")?,
+                    max: minutes(&v[3], "Max")?,
+                    now: v[4] == "true",
+                    model: quiz::DEFAULT_MODEL.to_string(),
+                };
+                quiz::run_start(&opts, &v[0], out, stop)
+            }),
+        },
+        Action {
+            name: "check",
+            desc: "Show the questions found in a file, without locking anything",
+            fields: &[QUESTIONS],
+            run: Run::Live(|v, out, stop| quiz::run_check(&path(&v[0], "Questions")?, quiz::DEFAULT_MODEL, out, stop)),
+        },
+    ],
+};
+
+const QUESTIONS: Field = Field {
+    label: "Questions",
+    help: "Path of a .md, .txt or .pdf file: Q: / A: lines, or notes that Claude makes questions from",
+    kind: Kind::Text,
+    default: "",
+    saved: None,
 };
 
 const COOKIE: Field = Field {

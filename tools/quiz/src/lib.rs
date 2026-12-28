@@ -1,0 +1,64 @@
+//! Study by force: from time to time a question covers the whole screen and
+//! holds the keyboard and mouse until it is answered. Claude checks the answer.
+//!
+//! This makes the user of the machine study; it is not a security lock. The
+//! screen opens again when the program ends for any reason, because the X
+//! server drops the window and the grabs together with the connection.
+
+use anyhow::Result;
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+#[cfg(target_os = "linux")]
+mod claude;
+#[cfg(target_os = "linux")]
+mod input;
+#[cfg(target_os = "linux")]
+mod password;
+#[cfg(target_os = "linux")]
+mod questions;
+#[cfg(target_os = "linux")]
+mod run;
+#[cfg(target_os = "linux")]
+mod screen;
+#[cfg(target_os = "linux")]
+mod text;
+
+pub const DEFAULT_MODEL: &str = "opus";
+
+pub struct QuizOpts {
+    /// Markdown, text or PDF file the questions come from.
+    pub file: PathBuf,
+    /// The next question comes after a random time between these two.
+    pub min: Duration,
+    pub max: Duration,
+    /// Ask the first question right away.
+    pub now: bool,
+    /// Claude model that checks the answers, as `claude --model` takes it.
+    pub model: String,
+}
+
+/// Ask questions until `stop` becomes true. `password` is the login password
+/// of the current user; nothing starts when it is wrong.
+pub fn run_start(opts: &QuizOpts, password: &str, out: &mut dyn Write, stop: &AtomicBool) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    return run::start(opts, password, out, stop);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (opts, password, out, stop);
+        anyhow::bail!("quiz only works on Linux with X11 for now")
+    }
+}
+
+/// Print the questions found in a file, without locking anything.
+pub fn run_check(file: &std::path::Path, model: &str, out: &mut dyn Write, stop: &AtomicBool) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    return run::check(file, model, out, stop);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (file, model, out, stop);
+        anyhow::bail!("quiz only works on Linux with X11 for now")
+    }
+}

@@ -349,6 +349,13 @@ impl App {
                     }
                     let _ = tx.send(LiveMsg::Done { ok: res.is_ok() });
                 });
+                // A password that is not kept has to be typed again for the next run.
+                let fields = self.cur_action().fields;
+                for (value, field) in self.values.iter_mut().zip(fields) {
+                    if field.kind == Kind::Secret && field.saved.is_none() {
+                        value.clear();
+                    }
+                }
                 self.output.clear();
                 self.ok = true;
                 self.follow = true;
@@ -970,10 +977,24 @@ mod tests {
     fn lists_tools_on_start() {
         let app = App::new();
         let text = screen_text(&app);
-        assert!(text.contains("tools[2]"), "{text}");
+        assert!(text.contains("tools[3]"), "{text}");
         assert!(text.contains("manga") && text.contains("count, pack, split, watch"), "{text}");
+        assert!(text.contains("quiz") && text.contains("start, check"), "{text}");
         assert!(text.contains("auth"));
         assert!(!text.contains("ichigo") && !text.contains("zipsort"), "{text}");
+    }
+
+    #[test]
+    fn a_password_is_forgotten_after_each_run() {
+        own_config_dir();
+        let mut app = App::new();
+        press(&mut app, KeyCode::Down); // manga -> quiz
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Enter); // start
+        app.on_paste("secret");
+        assert!(!screen_text(&app).contains("secret"));
+        press(&mut app, KeyCode::Enter); // no questions file: ends at once
+        assert_eq!(app.values[0], "");
     }
 
     #[test]
@@ -1270,7 +1291,8 @@ mod tests {
     fn an_action_without_fields_runs_at_once_and_goes_back_to_the_list() {
         own_config_dir();
         let mut app = App::new();
-        press(&mut app, KeyCode::Down); // manga -> auth
+        press(&mut app, KeyCode::Down); // manga -> quiz
+        press(&mut app, KeyCode::Down); // quiz -> auth
         press(&mut app, KeyCode::Enter);
         press(&mut app, KeyCode::End); // logout: no fields, and no saved token here
         assert_eq!(app.cur_action().name, "logout");

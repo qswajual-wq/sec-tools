@@ -265,6 +265,67 @@ Trong giao diện terminal: chọn `manga` > `watch`, để trống hai ô đầ
 - **Không ghi đè**: trùng tên ở thư mục đích thì thêm ` (1)`, ` (2)`, ...
 - Chỉ xét file nằm trực tiếp trong Downloads, không vào thư mục con.
 
+## Tool: quiz
+
+Ép mình học: lâu lâu một câu hỏi phủ kín màn hình và giữ bàn phím, chuột. Gõ câu
+trả lời, Claude chấm; đúng thì mới dùng máy tiếp được. App đang mở vẫn chạy bên dưới.
+
+```sh
+sec-tools quiz check cauhoi.md                 # xem tool đọc được những câu nào, không khóa gì
+sec-tools quiz start cauhoi.md                 # 20-40 phút một câu. Dừng bằng Ctrl-C
+sec-tools quiz start cauhoi.md --now           # hỏi câu đầu ngay
+sec-tools quiz start on-tap.pdf --min 10 --max 15
+```
+
+Trong giao diện: chọn `quiz` > `start`, nhập mật khẩu và đường dẫn file. `Esc` để dừng.
+
+`start` hỏi **mật khẩu đăng nhập của máy** trước. Hệ thống (PAM) kiểm tra, tool không
+lưu lại; sai thì không chạy.
+
+### File câu hỏi
+
+File `.md`, `.txt` hoặc `.pdf`. Cách chắc nhất là ghi rõ từng câu:
+
+```markdown
+Q: TCP khác UDP ở điểm nào?
+A: TCP có kết nối, đảm bảo dữ liệu đến đủ và đúng thứ tự. UDP thì không.
+
+Hỏi: DNS làm gì?
+Đáp: Đổi tên miền thành địa chỉ IP.
+```
+
+- Câu hỏi và đáp án dài nhiều dòng được. Không có đáp án cũng được, Claude tự chấm
+  theo hiểu biết của nó.
+- File không có dòng `Q:` nào (ghi chú, giáo trình...) thì Claude đọc và lấy câu hỏi
+  có sẵn, hoặc tự soạn tối đa 40 câu. Kết quả lưu ở `~/.cache/sec-tools/`, sửa file thì
+  soạn lại. Xem trước bằng `quiz check`.
+- Câu hỏi ra ngẫu nhiên, hết lượt mới lặp lại. PDF scan (chỉ có ảnh) không đọc được.
+
+### Trên màn hình câu hỏi
+
+| Phím | Tác dụng |
+|---|---|
+| `Enter` | Gửi câu trả lời |
+| `F2` | Bật/tắt gõ Telex (bộ gõ của máy không dùng được ở đây). Gõ không dấu Claude vẫn hiểu |
+| `Ctrl-U` | Xoá hết ô nhập |
+| `F1` | Mở máy bằng mật khẩu đăng nhập, khi có việc gấp |
+
+- Sai thì có gợi ý. Sai 3 lần thì hiện đáp án và chuyển sang câu khác.
+- **Không bị kẹt**: Claude không chấm được (mất mạng, hết lượt, quá 60 giây) thì hiện
+  đáp án và cho mở máy. Tool bị tắt hay lỗi thì màn hình tự mở.
+- Micro đang được dùng (đang họp) hoặc máy đang khóa thì câu hỏi hoãn lại, thử lại mỗi
+  phút. Micro Bluetooth không nhận ra được.
+
+### Cần có
+
+- Linux, phiên đăng nhập **X11** (Xorg). Chưa chạy được trên Wayland, Windows, macOS.
+- Lệnh `claude` (Claude Code) đã đăng nhập. Mỗi lần chấm là một lần gọi Claude, tính vào
+  tài khoản đó; câu hỏi và câu trả lời được gửi đi. Đổi model bằng `--model`.
+- `pdftotext` (`sudo apt install poppler-utils`) nếu dùng PDF.
+
+Đây là công cụ tự ép mình học, **không phải khóa bảo mật**: người biết cách vẫn thoát
+được, ví dụ `Ctrl-Alt-F3` rồi đăng nhập và tắt tool.
+
 ## Tool: auth
 
 Đăng nhập vào api-services bằng mã PIN 6 số và lưu Bearer token trên máy.

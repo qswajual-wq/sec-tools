@@ -1,0 +1,20 @@
+[package]
+name = "quiz"
+version = "0.1.0"
+edition = "2021"
+description = "Lock the screen with a study question from time to time; Claude checks the typed answer"
+license = "MIT"
+repository = "https://github.com/qswajual-wq/sec-tools"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ab_glyph = "0.2"
+dirs = "7.0.0"
+getrandom = "0.3"
+serde_json = "1"
+sha2 = "0.10"
+unicode-normalization = "0.1"
+vi = "0.8"
+x11rb = { version = "0.14", features = ["randr"] }
+
+[dependencies]
+anyhow = "1"
