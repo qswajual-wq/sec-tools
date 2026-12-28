@@ -43,7 +43,7 @@ impl Fonts {
         self.fonts[font].as_scaled(PxScale::from(size)).h_advance(id)
     }
 
-    fn width(&mut self, text: &str, size: f32) -> f32 {
+    pub fn width(&mut self, text: &str, size: f32) -> f32 {
         text.chars().map(|c| self.advance(c, size)).sum()
     }
 

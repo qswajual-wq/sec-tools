@@ -1,6 +1,7 @@
 //! When to ask, and what to do around a question.
 
 use crate::activity::{Desktop, Hold, Rules, State};
+use crate::input::Typing;
 use crate::questions::{self, Question};
 use crate::screen::{self, End};
 use crate::{claude, QuizOpts};
@@ -38,6 +39,7 @@ pub fn start(opts: &QuizOpts, out: &mut dyn Write, stop: &AtomicBool) -> Result<
     let desktop = Desktop::connect()?;
     let rules = Rules::load()?;
     let mut hold = Hold::default();
+    let mut typing = Typing::of_user();
     // The first question of --now does not ask what the user is doing.
     let mut any_time = opts.now;
     let mut due = Instant::now();
@@ -58,7 +60,7 @@ pub fn start(opts: &QuizOpts, out: &mut dyn Write, stop: &AtomicBool) -> Result<
             } else if !any_time && !opts.always && hold.working(now) {
                 "you are working. It comes when you take a break"
             } else {
-                match screen::ask(&mut || deck.next(), &opts.model, stop)? {
+                match screen::ask(&mut || deck.next(), &mut typing, &opts.model, stop)? {
                     End::Busy => {
                         pause = BUSY_PAUSE;
                         "another program holds the keyboard"

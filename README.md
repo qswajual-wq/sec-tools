@@ -343,11 +343,15 @@ tắt hẳn phần này. Tên cửa sổ chỉ được đọc trên máy, khôn
 | Phím | Tác dụng |
 |---|---|
 | `Enter` | Gửi câu trả lời |
-| `F2` | Bật/tắt gõ Telex (bộ gõ của máy không dùng được ở đây). Gõ không dấu Claude vẫn hiểu |
+| `F2` | Đổi kiểu gõ tiếng Việt: VNI, Telex, tắt. Gõ không dấu Claude vẫn hiểu |
+| Mũi tên, `Home`, `End` | Di chuyển con trỏ để sửa giữa câu |
+| `Backspace`, `Delete` | Xoá chữ trước, sau con trỏ |
 | `Ctrl-U` | Xoá hết ô nhập |
 | `F12` | Có việc gấp: mở máy ngay, không cần mật khẩu. Câu sau đến theo nhịp bình thường |
 | `F1` | Mở máy bằng mật khẩu đăng nhập, các câu sau vẫn theo nhịp cũ |
 
+- Bộ gõ của máy không vào được màn hình này nên tool tự gõ dấu. Kiểu gõ lúc đầu lấy theo
+  ibus-bamboo, không có thì là VNI. Telex có thể làm sai từ tiếng Anh (`server` thành `sever`).
 - Chỉ cần đúng ý chính tổng quát, không cần giống đáp án hay đủ mọi ý.
 - Sai thì có gợi ý, lần sau rõ hơn lần trước. Sai 3 lần thì hiện đáp án và chuyển sang câu khác.
 - **Không bị kẹt**: Claude không chấm được (mất mạng, hết lượt, quá 60 giây) thì hiện

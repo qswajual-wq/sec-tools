@@ -2,11 +2,12 @@
 //! keyboard and the mouse until the question is answered.
 
 use crate::claude::{self, Verdict};
-use crate::input::{Key, Keymap, Line};
+use crate::input::{self, Key, Keymap, Line, Typing};
 use crate::password;
 use crate::questions::Question;
 use crate::text::{Canvas, Fonts};
 use anyhow::{bail, Context, Result};
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread;
@@ -64,14 +65,15 @@ pub fn probe() -> Result<()> {
     Screen::connect().map(drop)
 }
 
-/// Lock the screen until a question is answered. `next` gives the questions.
-pub fn ask(next: &mut dyn FnMut() -> Question, model: &str, stop: &AtomicBool) -> Result<End> {
+/// Lock the screen until a question is answered. `next` gives the questions,
+/// `typing` keeps what F2 chose for the next time.
+pub fn ask(next: &mut dyn FnMut() -> Question, typing: &mut Typing, model: &str, stop: &AtomicBool) -> Result<End> {
     let mut fonts = Fonts::load()?;
     let mut screen = Screen::connect()?;
     if !screen.lock()? {
         return Ok(End::Busy);
     }
-    let mut round = Round::new(next(), model);
+    let mut round = Round::new(next(), *typing, model);
     let mut dirty = true;
     loop {
         if stop.load(Ordering::Relaxed) {
@@ -84,6 +86,7 @@ pub fn ask(next: &mut dyn FnMut() -> Question, model: &str, stop: &AtomicBool) -
                         if let Some(end) = round.on_key(key, next) {
                             return Ok(end);
                         }
+                        *typing = round.line.typing();
                         dirty = true;
                     }
                 }
@@ -111,6 +114,8 @@ pub fn ask(next: &mut dyn FnMut() -> Question, model: &str, stop: &AtomicBool) -
 struct Round<'a> {
     question: Question,
     line: Line,
+    /// The lengths of the lines of the answer, as last drawn.
+    rows: RefCell<Vec<usize>>,
     tries: u32,
     phase: Phase,
     feedback: String,
@@ -130,10 +135,11 @@ impl Drop for Round<'_> {
 }
 
 impl<'a> Round<'a> {
-    fn new(question: Question, model: &'a str) -> Round<'a> {
+    fn new(question: Question, typing: Typing, model: &'a str) -> Round<'a> {
         Round {
             question,
-            line: Line::default(),
+            line: Line::new(typing),
+            rows: RefCell::default(),
             tries: 0,
             phase: Phase::Typing,
             feedback: String::new(),
@@ -156,7 +162,6 @@ impl<'a> Round<'a> {
                 Key::Backspace => drop(typed.pop()),
                 Key::Clear => typed.clear(),
                 Key::Escape | Key::F1 => self.password = None,
-                Key::F2 | Key::F12 => {}
                 Key::Enter => {
                     let typed = std::mem::take(typed);
                     self.password_note = match password::verify(&typed) {
@@ -165,6 +170,7 @@ impl<'a> Round<'a> {
                         Err(e) => format!("{e:#}"),
                     };
                 }
+                _ => {}
             }
             return None;
         }
@@ -187,7 +193,9 @@ impl<'a> Round<'a> {
             (Phase::Typing, Key::Char(c)) => self.line.push(c),
             (Phase::Typing, Key::Backspace) => self.line.backspace(),
             (Phase::Typing, Key::Clear) => self.line.clear(),
-            (Phase::Typing, Key::F2) => self.line.toggle_telex(),
+            (Phase::Typing, Key::Delete) => self.line.delete(),
+            (Phase::Typing, Key::F2) => self.line.switch_typing(),
+            (Phase::Typing, key) => self.line.go(key, &self.rows.borrow()),
             _ => {}
         }
         None
@@ -291,13 +299,20 @@ impl<'a> Round<'a> {
         let lines = fonts.wrap(&text, size, column - 2.0 * pad);
         let tall = lines.len() as f32 * step + pad;
         canvas.rect(left as usize, y as usize, column as usize, tall as usize, BOX);
-        let mut end = left + pad;
         for (i, line) in lines.iter().enumerate() {
-            end = canvas.text(fonts, line, left + pad, y + pad / 2.0 + size * 0.15 + i as f32 * step, size, TEXT);
+            canvas.text(fonts, line, left + pad, y + pad / 2.0 + size * 0.15 + i as f32 * step, size, TEXT);
         }
         if self.password.is_some() || matches!(self.phase, Phase::Typing) {
-            let top = y + pad / 2.0 + (lines.len() - 1) as f32 * step;
+            let rows: Vec<usize> = lines.iter().map(|l| l.chars().count()).collect();
+            let cursor = if self.password.is_some() { rows.iter().sum() } else { self.line.cursor() };
+            let (row, column) = input::place(cursor, &rows);
+            let before: String = lines[row].chars().take(column).collect();
+            let end = left + pad + fonts.width(&before, size);
+            let top = y + pad / 2.0 + row as f32 * step;
             canvas.rect(end as usize + 1, top as usize, (size / 10.0).max(2.0) as usize, (size * 1.2) as usize, AMBER);
+            if self.password.is_none() {
+                self.rows.replace(rows);
+            }
         }
         y += tall + step * 0.4;
 
@@ -311,9 +326,8 @@ impl<'a> Round<'a> {
                 para(&mut canvas, fonts, &text, &mut y, size, color);
                 y += step * 0.2;
             }
-            let telex = if self.line.telex { "on" } else { "off" };
             let typing = match self.phase {
-                Phase::Typing => format!("Enter: send    F2: Telex ({telex})    Ctrl-U: clear    "),
+                Phase::Typing => format!("Enter: send    F2: Vietnamese ({})    Ctrl-U: clear    ", self.line.typing().name()),
                 _ => String::new(),
             };
             format!("{typing}F1: login password    F12: urgent, skip")
@@ -460,7 +474,7 @@ mod tests {
     #[test]
     fn only_a_right_answer_opens_the_screen() {
         let mut next = || question("2");
-        let mut round = Round::new(question("1"), "opus");
+        let mut round = Round::new(question("1"), Typing::Vni, "opus");
         // Nothing typed: nothing is sent, nothing opens.
         assert_eq!(round.on_key(Key::Enter, &mut next), None);
         assert!(matches!(round.phase, Phase::Typing));
@@ -476,7 +490,7 @@ mod tests {
     #[test]
     fn three_wrong_answers_show_the_answer_and_bring_another_question() {
         let mut next = || question("2");
-        let mut round = Round::new(question("1"), "opus");
+        let mut round = Round::new(question("1"), Typing::Vni, "opus");
         (0..TRIES).for_each(|_| judge(&mut round, said(false)));
         assert!(round.notes().iter().any(|(_, t)| t == "Answer: a1"));
         assert_eq!(round.on_key(Key::Enter, &mut next), None);
@@ -486,7 +500,7 @@ mod tests {
 
     #[test]
     fn a_failed_check_never_keeps_the_screen_locked() {
-        let mut round = Round::new(question("1"), "opus");
+        let mut round = Round::new(question("1"), Typing::Vni, "opus");
         judge(&mut round, Err(anyhow::anyhow!("no network")));
         assert_eq!(round.on_key(Key::Enter, &mut || question("2")), Some(End::NotChecked("no network".into())));
     }
@@ -495,7 +509,7 @@ mod tests {
     fn f12_opens_the_screen_at_any_moment() {
         let mut next = || question("2");
         for prepare in [|_: &mut Round| {}, |r: &mut Round| r.phase = Phase::Checking, |r: &mut Round| r.password = Some("x".into())] {
-            let mut round = Round::new(question("1"), "opus");
+            let mut round = Round::new(question("1"), Typing::Vni, "opus");
             prepare(&mut round);
             assert_eq!(round.on_key(Key::F12, &mut next), Some(End::Skipped));
         }
@@ -504,7 +518,7 @@ mod tests {
     #[test]
     fn keys_do_not_leak_between_password_and_answer() {
         let mut next = || question("2");
-        let mut round = Round::new(question("1"), "opus");
+        let mut round = Round::new(question("1"), Typing::Vni, "opus");
         for key in [Key::Char('x'), Key::F1, Key::Char('s'), Key::Char('e')] {
             assert_eq!(round.on_key(key, &mut next), None);
         }
@@ -512,5 +526,19 @@ mod tests {
         round.on_key(Key::Escape, &mut next);
         round.on_key(Key::Char('y'), &mut next);
         assert_eq!((round.password.as_deref(), round.line.text().as_str()), (None, "xy"));
+    }
+
+    #[test]
+    fn arrows_and_vietnamese_work_in_the_answer() {
+        let mut next = || question("2");
+        let mut round = Round::new(question("1"), Typing::Vni, "opus");
+        // As drawn: one line.
+        round.rows.replace(vec![0]);
+        "vie65t".chars().for_each(|c| drop(round.on_key(Key::Char(c), &mut next)));
+        assert_eq!(round.line.text(), "việt");
+        for key in [Key::Home, Key::Right, Key::Delete, Key::Left, Key::Char('x'), Key::Up, Key::Char('y'), Key::Down, Key::Char('z')] {
+            assert_eq!(round.on_key(key, &mut next), None);
+        }
+        assert_eq!(round.line.text(), "yxvệtz");
     }
 }
