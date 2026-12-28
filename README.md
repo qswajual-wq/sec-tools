@@ -345,7 +345,7 @@ tắt hẳn phần này. Tên cửa sổ chỉ được đọc trên máy, khôn
 | `Enter` | Gửi câu trả lời |
 | `F2` | Bật/tắt gõ Telex (bộ gõ của máy không dùng được ở đây). Gõ không dấu Claude vẫn hiểu |
 | `Ctrl-U` | Xoá hết ô nhập |
-| `F12` | Có việc gấp: mở máy ngay, không cần mật khẩu, và nghỉ hỏi 60 phút |
+| `F12` | Có việc gấp: mở máy ngay, không cần mật khẩu. Câu sau đến theo nhịp bình thường |
 | `F1` | Mở máy bằng mật khẩu đăng nhập, các câu sau vẫn theo nhịp cũ |
 
 - Chỉ cần đúng ý chính tổng quát, không cần giống đáp án hay đủ mọi ý.
