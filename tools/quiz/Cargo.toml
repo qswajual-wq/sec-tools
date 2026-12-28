@@ -14,7 +14,7 @@ serde_json = "1"
 sha2 = "0.10"
 unicode-normalization = "0.1"
 vi = "0.8"
-x11rb = { version = "0.14", features = ["randr"] }
+x11rb = { version = "0.14", features = ["randr", "screensaver"] }
 
 [dependencies]
 anyhow = "1"

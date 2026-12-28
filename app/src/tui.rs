@@ -979,7 +979,7 @@ mod tests {
         let text = screen_text(&app);
         assert!(text.contains("tools[3]"), "{text}");
         assert!(text.contains("manga") && text.contains("count, pack, split, watch"), "{text}");
-        assert!(text.contains("quiz") && text.contains("start, check"), "{text}");
+        assert!(text.contains("quiz") && text.contains("start, check, activity"), "{text}");
         assert!(text.contains("auth"));
         assert!(!text.contains("ichigo") && !text.contains("zipsort"), "{text}");
     }

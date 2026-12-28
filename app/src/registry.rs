@@ -124,6 +124,13 @@ const QUIZ: Tool = Tool {
                     default: "false",
                     saved: None,
                 },
+                Field {
+                    label: "While working",
+                    help: "Off: a question waits until you take a break. On: it comes even while you work",
+                    kind: Kind::Toggle,
+                    default: "false",
+                    saved: None,
+                },
             ],
             run: Run::Live(|v, out, stop| {
                 let minutes = |raw: &str, label: &str| -> Result<Duration> {
@@ -135,6 +142,7 @@ const QUIZ: Tool = Tool {
                     min: minutes(&v[2], "Min")?,
                     max: minutes(&v[3], "Max")?,
                     now: v[4] == "true",
+                    always: v[5] == "true",
                     model: quiz::DEFAULT_MODEL.to_string(),
                 };
                 quiz::run_start(&opts, &v[0], out, stop)
@@ -145,6 +153,12 @@ const QUIZ: Tool = Tool {
             desc: "Show the questions found in a file, without locking anything",
             fields: &[QUESTIONS],
             run: Run::Live(|v, out, stop| quiz::run_check(&path(&v[0], "Questions")?, quiz::DEFAULT_MODEL, out, stop)),
+        },
+        Action {
+            name: "activity",
+            desc: "Show live whether the window in front counts as work or free time",
+            fields: &[],
+            run: Run::Live(|_, out, stop| quiz::run_activity(out, stop)),
         },
     ],
 };

@@ -301,6 +301,42 @@ Hỏi: DNS làm gì?
   soạn lại. Xem trước bằng `quiz check`.
 - Câu hỏi ra ngẫu nhiên, hết lượt mới lặp lại. PDF scan (chỉ có ảnh) không đọc được.
 
+### Đang làm việc thì không hỏi
+
+Tới giờ mà bạn đang làm việc thì câu hỏi chờ, tới lúc bạn nghỉ mới hiện. Tool nhìn cửa
+sổ đang ở phía trước và lần cuối bạn chạm phím, chuột:
+
+| Tình trạng | Được coi là |
+|---|---|
+| Trình duyệt đang mở YouTube, Facebook, TikTok, Netflix, Shopee, VnExpress...; app như VLC, Spotify, Steam; hoặc chỉ có desktop | Rảnh, hỏi sau khi kéo dài 2 phút |
+| Claude Code đã chạy 1 phút trong repo đang mở ở VS Code (hoặc trong terminal), và bạn không chạm phím, chuột 1 phút | Đang đợi Claude, hỏi luôn |
+| Không chạm phím, chuột 5 phút | Rời máy, hỏi luôn (quay lại là gặp câu hỏi) |
+| Mọi thứ khác, kể cả app và trang web lạ | Đang làm việc |
+
+Xem từng cửa sổ được tính là gì bằng `sec-tools quiz activity`: chạy rồi chuyển qua lại
+giữa các cửa sổ. Sửa bằng file `~/.config/sec-tools/quiz-activity`, dòng trên được xét
+trước, chạy lại `start` để áp dụng:
+
+```
+# VS Code đang mở repo trong thư mục nào
+work: ~/Workspace/Work
+free: ~/Workspace/Learn
+# từ có trong tên app hoặc tiêu đề
+work: khoá học
+free: discord
+```
+
+Dòng bắt đầu bằng `~/` hoặc `/` là thư mục, chỉ áp dụng cho VS Code. Hai repo trùng tên ở
+hai thư mục khác nhau thì không phân biệt được, tính là đang làm việc. Terminal riêng
+không xét theo thư mục.
+
+Claude chạy ở repo khác với cửa sổ phía trước thì không tính là đang đợi; Claude đang chờ
+bạn trả lời hay cấp quyền cũng vậy. Trạng thái này đọc từ `~/.claude/sessions`, là file
+nội bộ của Claude Code: nếu bản sau đổi định dạng thì tool chỉ mất phần này.
+
+`--now` hỏi câu đầu ngay dù đang làm gì. `--always` (ô "While working" trong giao diện)
+tắt hẳn phần này. Tên cửa sổ chỉ được đọc trên máy, không lưu và không gửi cho Claude.
+
 ### Trên màn hình câu hỏi
 
 | Phím | Tác dụng |
@@ -313,8 +349,7 @@ Hỏi: DNS làm gì?
 - Sai thì có gợi ý. Sai 3 lần thì hiện đáp án và chuyển sang câu khác.
 - **Không bị kẹt**: Claude không chấm được (mất mạng, hết lượt, quá 60 giây) thì hiện
   đáp án và cho mở máy. Tool bị tắt hay lỗi thì màn hình tự mở.
-- Micro đang được dùng (đang họp) hoặc máy đang khóa thì câu hỏi hoãn lại, thử lại mỗi
-  phút. Micro Bluetooth không nhận ra được.
+- Micro đang được dùng (đang họp) hoặc máy đang khóa thì câu hỏi cũng hoãn lại. Micro Bluetooth không nhận ra được.
 
 ### Cần có
 

@@ -12,6 +12,8 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 #[cfg(target_os = "linux")]
+mod activity;
+#[cfg(target_os = "linux")]
 mod claude;
 #[cfg(target_os = "linux")]
 mod input;
@@ -24,7 +26,11 @@ mod run;
 #[cfg(target_os = "linux")]
 mod screen;
 #[cfg(target_os = "linux")]
+mod sessions;
+#[cfg(target_os = "linux")]
 mod text;
+#[cfg(target_os = "linux")]
+mod vscode;
 
 pub const DEFAULT_MODEL: &str = "opus";
 
@@ -36,6 +42,8 @@ pub struct QuizOpts {
     pub max: Duration,
     /// Ask the first question right away.
     pub now: bool,
+    /// Ask also while the user is working, instead of waiting for a break.
+    pub always: bool,
     /// Claude model that checks the answers, as `claude --model` takes it.
     pub model: String,
 }
@@ -59,6 +67,17 @@ pub fn run_check(file: &std::path::Path, model: &str, out: &mut dyn Write, stop:
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (file, model, out, stop);
+        anyhow::bail!("quiz only works on Linux with X11 for now")
+    }
+}
+
+/// Show live whether the window in front counts as work or as free time.
+pub fn run_activity(out: &mut dyn Write, stop: &AtomicBool) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    return run::activity(out, stop);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (out, stop);
         anyhow::bail!("quiz only works on Linux with X11 for now")
     }
 }

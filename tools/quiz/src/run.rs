@@ -1,5 +1,6 @@
 //! When to ask, and what to do around a question.
 
+use crate::activity::{Desktop, Hold, Rules, State};
 use crate::questions::{self, Question};
 use crate::screen::{self, End};
 use crate::{claude, password, QuizOpts};
@@ -11,8 +12,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// How long to wait when a question comes at a bad moment.
-const PUT_OFF: Duration = Duration::from_secs(60);
+/// How often to look at what the user is doing.
+const LOOK_EVERY: Duration = Duration::from_secs(5);
+/// How long to wait when the keyboard cannot be taken, as on the lock screen.
+const BUSY_PAUSE: Duration = Duration::from_secs(60);
 
 pub fn start(opts: &QuizOpts, password: &str, out: &mut dyn Write, stop: &AtomicBool) -> Result<()> {
     // Always leaves time to stop the tool between two questions.
@@ -26,9 +29,7 @@ pub fn start(opts: &QuizOpts, password: &str, out: &mut dyn Write, stop: &Atomic
         bail!("wrong password");
     }
     // Everything a question needs is tried now, not when the screen is locked.
-    if std::env::var("XDG_SESSION_TYPE").is_ok_and(|t| t == "wayland") {
-        bail!("quiz cannot hold the keyboard on Wayland; choose an Xorg session on the login screen");
-    }
+    need_x11()?;
     screen::probe()?;
     if !claude::installed() {
         bail!("the claude command (Claude Code) is needed to check answers, but it does not run here");
@@ -36,41 +37,111 @@ pub fn start(opts: &QuizOpts, password: &str, out: &mut dyn Write, stop: &Atomic
     let mut deck = Deck::new(questions::load(&opts.file, &opts.model, out, stop)?);
     writeln!(out, "{} question(s) from {}", deck.all.len(), opts.file.display())?;
 
-    let mut wait = if opts.now { Duration::ZERO } else { pick(opts.min, opts.max) };
+    let desktop = Desktop::connect()?;
+    let rules = Rules::load()?;
+    let mut hold = Hold::default();
+    // The first question of --now does not ask what the user is doing.
+    let mut any_time = opts.now;
+    let mut due = Instant::now();
+    if !opts.now {
+        due += announce(opts, out)?;
+    }
+    // Why the question that is due does not come, when that was already said.
+    let mut told = None;
     loop {
-        if !wait.is_zero() {
-            writeln!(out, "Next question in {}.", minutes(wait))?;
-        }
-        out.flush()?;
-        if sleep_unless(stop, wait) {
-            break;
-        }
-        let mut why = None;
-        let end = loop {
-            let end = if microphone_in_use() { None } else { Some(screen::ask(&mut || deck.next(), &opts.model, stop)?) };
-            let reason = match end {
-                Some(End::Busy) => "another program holds the keyboard",
-                None => "the microphone is in use",
-                Some(end) => break end,
+        let now = Instant::now();
+        let (front, idle) = desktop.look()?;
+        hold.see(rules.judge(front.as_ref(), idle), now);
+        let mut pause = LOOK_EVERY.min(due.saturating_duration_since(now));
+        if now >= due {
+            pause = LOOK_EVERY;
+            let reason = if microphone_in_use() {
+                "the microphone is in use"
+            } else if !any_time && !opts.always && hold.working(now) {
+                "you are working. It comes when you take a break"
+            } else {
+                match screen::ask(&mut || deck.next(), &opts.model, stop)? {
+                    End::Busy => {
+                        pause = BUSY_PAUSE;
+                        "another program holds the keyboard"
+                    }
+                    End::Stopped => break,
+                    end => {
+                        match end {
+                            End::Password => writeln!(out, "Unlocked with the password.")?,
+                            End::NotChecked(reason) => writeln!(out, "Unlocked, the answer could not be checked: {reason}")?,
+                            _ => writeln!(out, "Answered.")?,
+                        }
+                        (any_time, told) = (false, None);
+                        due = Instant::now() + announce(opts, out)?;
+                        continue;
+                    }
+                }
             };
-            if why != Some(reason) {
+            if told != Some(reason) {
                 writeln!(out, "Question put off: {reason}.")?;
                 out.flush()?;
-                why = Some(reason);
+                told = Some(reason);
             }
-            if sleep_unless(stop, PUT_OFF) {
-                break End::Stopped;
-            }
-        };
-        match end {
-            End::Answered => writeln!(out, "Answered.")?,
-            End::Password => writeln!(out, "Unlocked with the password.")?,
-            End::NotChecked(reason) => writeln!(out, "Unlocked, the answer could not be checked: {reason}")?,
-            End::Stopped | End::Busy => break,
         }
-        wait = pick(opts.min, opts.max);
+        if sleep_unless(stop, pause) {
+            break;
+        }
     }
     writeln!(out, "Stopped.")?;
+    Ok(())
+}
+
+/// Pick the time to the next question and say it.
+fn announce(opts: &QuizOpts, out: &mut dyn Write) -> Result<Duration> {
+    let wait = pick(opts.min, opts.max);
+    writeln!(out, "Next question in {}.", minutes(wait))?;
+    out.flush()?;
+    Ok(wait)
+}
+
+/// Show live what each window in front counts as.
+pub fn activity(out: &mut dyn Write, stop: &AtomicBool) -> Result<()> {
+    need_x11()?;
+    let (desktop, rules) = (Desktop::connect()?, Rules::load()?);
+    writeln!(out, "Switch to other windows, then come back here to see what each one counts as.")?;
+    if let Some(file) = Rules::file() {
+        writeln!(out, "Change it with lines like `free: discord` or `free: ~/Learn` (folders in VS Code) in {}\n", file.display())?;
+    }
+    let mut last = None;
+    loop {
+        let (front, idle) = desktop.look()?;
+        let seen = (rules.judge(front.as_ref(), idle), front);
+        if last.as_ref() != Some(&seen) {
+            let state = match seen.0 {
+                State::Working => "working",
+                State::Free => "free",
+                State::Waiting => "waiting",
+                State::Away => "away",
+            };
+            match &seen.1 {
+                Some(f) => writeln!(out, "{state:<8} {}: {}", f.app, f.title.chars().filter(|c| !c.is_control()).take(80).collect::<String>())?,
+                None => writeln!(out, "{state:<8} (no window)")?,
+            }
+            for folder in seen.1.iter().flat_map(|f| &f.folders) {
+                writeln!(out, "         in {}", folder.display())?;
+            }
+            if seen.1.as_ref().is_some_and(|f| f.claude) {
+                writeln!(out, "         Claude is busy here: a break once nothing is touched for a minute")?;
+            }
+            out.flush()?;
+            last = Some(seen);
+        }
+        if sleep_unless(stop, Duration::from_millis(500)) {
+            return Ok(());
+        }
+    }
+}
+
+fn need_x11() -> Result<()> {
+    if std::env::var("XDG_SESSION_TYPE").is_ok_and(|t| t == "wayland") {
+        bail!("quiz cannot hold the keyboard on Wayland; choose an Xorg session on the login screen");
+    }
     Ok(())
 }
 

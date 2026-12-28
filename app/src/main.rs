@@ -59,10 +59,15 @@ enum QuizCmd {
         /// Ask the first question right away
         #[arg(long)]
         now: bool,
+        /// Ask also while you are working, instead of waiting for a break
+        #[arg(long)]
+        always: bool,
         /// Claude model that checks the answers
         #[arg(long, default_value = quiz::DEFAULT_MODEL)]
         model: String,
     },
+    /// Show live whether the window in front counts as work or as free time
+    Activity,
     /// Show the questions found in a file, without locking anything
     Check {
         /// Markdown, text or PDF file
@@ -247,12 +252,13 @@ fn main() -> Result<()> {
             AuthCmd::Logout => auth::run_logout(&mut out, &mut err),
         },
         Some(Cmd::Quiz { cmd }) => match cmd {
-            QuizCmd::Start { file, min, max, now, model } => {
+            QuizCmd::Start { file, min, max, now, always, model } => {
                 let password = rpassword::prompt_password("Login password of this computer: ")?;
                 let minutes = |m: u64| Duration::from_secs(m.saturating_mul(60));
-                let opts = quiz::QuizOpts { file, min: minutes(min), max: minutes(max), now, model };
+                let opts = quiz::QuizOpts { file, min: minutes(min), max: minutes(max), now, always, model };
                 quiz::run_start(&opts, &password, &mut out, &NEVER)
             }
+            QuizCmd::Activity => quiz::run_activity(&mut out, &NEVER),
             QuizCmd::Check { file, model } => quiz::run_check(&file, &model, &mut out, &NEVER),
         },
     }
