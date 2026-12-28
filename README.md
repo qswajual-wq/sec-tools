@@ -273,7 +273,7 @@ trả lời, Claude chấm; đúng thì mới dùng máy tiếp được. App đ
 ```sh
 sec-tools quiz start                           # hỏi ngẫu nhiên bộ câu hỏi có sẵn
 sec-tools quiz check cauhoi.md                 # xem tool đọc được những câu nào, không khóa gì
-sec-tools quiz start cauhoi.md                 # 20-40 phút một câu. Dừng bằng Ctrl-C
+sec-tools quiz start cauhoi.md                 # 5-10 phút một câu. Dừng bằng Ctrl-C
 sec-tools quiz start cauhoi.md --now           # hỏi câu đầu ngay
 sec-tools quiz start on-tap.pdf --min 10 --max 15
 ```

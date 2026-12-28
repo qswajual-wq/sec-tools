@@ -100,14 +100,14 @@ const QUIZ: Tool = Tool {
                     label: "Min (min)",
                     help: "Shortest time between two questions, in minutes",
                     kind: Kind::Text,
-                    default: "20",
+                    default: "5",
                     saved: None,
                 },
                 Field {
                     label: "Max (min)",
                     help: "Longest time between two questions, in minutes",
                     kind: Kind::Text,
-                    default: "40",
+                    default: "10",
                     saved: None,
                 },
                 Field {

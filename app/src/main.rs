@@ -52,10 +52,10 @@ enum QuizCmd {
         /// from (default: the questions that come with the tool)
         file: Option<PathBuf>,
         /// Shortest time between two questions, in minutes
-        #[arg(long, default_value_t = 20)]
+        #[arg(long, default_value_t = 5)]
         min: u64,
         /// Longest time between two questions, in minutes
-        #[arg(long, default_value_t = 40)]
+        #[arg(long, default_value_t = 10)]
         max: u64,
         /// Ask the first question right away
         #[arg(long)]
