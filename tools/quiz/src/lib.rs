@@ -35,8 +35,9 @@ mod vscode;
 pub const DEFAULT_MODEL: &str = "opus";
 
 pub struct QuizOpts {
-    /// Markdown, text or PDF file the questions come from.
-    pub file: PathBuf,
+    /// Markdown, text or PDF file the questions come from; `None` for the
+    /// questions that come with the tool.
+    pub file: Option<PathBuf>,
     /// The next question comes after a random time between these two.
     pub min: Duration,
     pub max: Duration,
@@ -48,20 +49,20 @@ pub struct QuizOpts {
     pub model: String,
 }
 
-/// Ask questions until `stop` becomes true. `password` is the login password
-/// of the current user; nothing starts when it is wrong.
-pub fn run_start(opts: &QuizOpts, password: &str, out: &mut dyn Write, stop: &AtomicBool) -> Result<()> {
+/// Ask questions until `stop` becomes true.
+pub fn run_start(opts: &QuizOpts, out: &mut dyn Write, stop: &AtomicBool) -> Result<()> {
     #[cfg(target_os = "linux")]
-    return run::start(opts, password, out, stop);
+    return run::start(opts, out, stop);
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (opts, password, out, stop);
+        let _ = (opts, out, stop);
         anyhow::bail!("quiz only works on Linux with X11 for now")
     }
 }
 
-/// Print the questions found in a file, without locking anything.
-pub fn run_check(file: &std::path::Path, model: &str, out: &mut dyn Write, stop: &AtomicBool) -> Result<()> {
+/// Print the questions of a file, or the ones that come with the tool, without
+/// locking anything.
+pub fn run_check(file: Option<&std::path::Path>, model: &str, out: &mut dyn Write, stop: &AtomicBool) -> Result<()> {
     #[cfg(target_os = "linux")]
     return run::check(file, model, out, stop);
     #[cfg(not(target_os = "linux"))]

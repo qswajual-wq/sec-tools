@@ -3,7 +3,7 @@
 use crate::activity::{Desktop, Hold, Rules, State};
 use crate::questions::{self, Question};
 use crate::screen::{self, End};
-use crate::{claude, password, QuizOpts};
+use crate::{claude, QuizOpts};
 use anyhow::{bail, Result};
 use std::fs;
 use std::io::Write;
@@ -19,7 +19,7 @@ const BUSY_PAUSE: Duration = Duration::from_secs(60);
 /// No questions for this long after one was skipped for something urgent.
 const SKIP_PAUSE: Duration = Duration::from_secs(60 * 60);
 
-pub fn start(opts: &QuizOpts, password: &str, out: &mut dyn Write, stop: &AtomicBool) -> Result<()> {
+pub fn start(opts: &QuizOpts, out: &mut dyn Write, stop: &AtomicBool) -> Result<()> {
     // Always leaves time to stop the tool between two questions.
     if opts.min < Duration::from_secs(60) {
         bail!("the time between questions must be at least 1 minute");
@@ -27,17 +27,15 @@ pub fn start(opts: &QuizOpts, password: &str, out: &mut dyn Write, stop: &Atomic
     if opts.min > opts.max {
         bail!("the shortest time between questions is longer than the longest");
     }
-    if !password::verify(password)? {
-        bail!("wrong password");
-    }
     // Everything a question needs is tried now, not when the screen is locked.
     need_x11()?;
     screen::probe()?;
     if !claude::installed() {
         bail!("the claude command (Claude Code) is needed to check answers, but it does not run here");
     }
-    let mut deck = Deck::new(questions::load(&opts.file, &opts.model, out, stop)?);
-    writeln!(out, "{} question(s) from {}", deck.all.len(), opts.file.display())?;
+    let mut deck = Deck::new(questions::load(opts.file.as_deref(), &opts.model, out, stop)?);
+    let from = opts.file.as_ref().map_or("the built-in set".to_string(), |f| f.display().to_string());
+    writeln!(out, "{} question(s) from {from}, in random order", deck.all.len())?;
 
     let desktop = Desktop::connect()?;
     let rules = Rules::load()?;
@@ -154,7 +152,7 @@ fn need_x11() -> Result<()> {
     Ok(())
 }
 
-pub fn check(file: &Path, model: &str, out: &mut dyn Write, stop: &AtomicBool) -> Result<()> {
+pub fn check(file: Option<&Path>, model: &str, out: &mut dyn Write, stop: &AtomicBool) -> Result<()> {
     let list = questions::load(file, model, out, stop)?;
     for (i, q) in list.iter().enumerate() {
         let answer = if q.answer.is_empty() { "(none in the file)" } else { &q.answer };

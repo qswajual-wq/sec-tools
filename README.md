@@ -271,20 +271,21 @@ Trong giao diện terminal: chọn `manga` > `watch`, để trống hai ô đầ
 trả lời, Claude chấm; đúng thì mới dùng máy tiếp được. App đang mở vẫn chạy bên dưới.
 
 ```sh
+sec-tools quiz start                           # hỏi ngẫu nhiên bộ câu hỏi có sẵn
 sec-tools quiz check cauhoi.md                 # xem tool đọc được những câu nào, không khóa gì
 sec-tools quiz start cauhoi.md                 # 20-40 phút một câu. Dừng bằng Ctrl-C
 sec-tools quiz start cauhoi.md --now           # hỏi câu đầu ngay
 sec-tools quiz start on-tap.pdf --min 10 --max 15
 ```
 
-Trong giao diện: chọn `quiz` > `start`, nhập mật khẩu và đường dẫn file. `Esc` để dừng.
-
-`start` hỏi **mật khẩu đăng nhập của máy** trước. Hệ thống (PAM) kiểm tra, tool không
-lưu lại; sai thì không chạy.
+Trong giao diện: chọn `quiz` > `start` rồi `Enter`. `Esc` để dừng.
 
 ### File câu hỏi
 
-File `.md`, `.txt` hoặc `.pdf`. Cách chắc nhất là ghi rõ từng câu:
+Không đưa file nào (để trống ô Questions) thì tool dùng bộ câu hỏi có sẵn về sự cố hệ
+thống phần mềm, soạn trong [resources/quiz/](resources/quiz/).
+
+Muốn dùng câu hỏi riêng thì đưa file `.md`, `.txt` hoặc `.pdf`. Cách chắc nhất là ghi rõ từng câu:
 
 ```markdown
 Q: TCP khác UDP ở điểm nào?

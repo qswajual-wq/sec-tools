@@ -46,10 +46,11 @@ enum Cmd {
 
 #[derive(Subcommand)]
 enum QuizCmd {
-    /// Ask for the login password, then ask questions until stopped with Ctrl-C
+    /// Ask questions from time to time until stopped with Ctrl-C
     Start {
-        /// Markdown, text or PDF file with the questions, or notes to make them from
-        file: PathBuf,
+        /// Markdown, text or PDF file with the questions, or notes to make them
+        /// from (default: the questions that come with the tool)
+        file: Option<PathBuf>,
         /// Shortest time between two questions, in minutes
         #[arg(long, default_value_t = 20)]
         min: u64,
@@ -70,8 +71,8 @@ enum QuizCmd {
     Activity,
     /// Show the questions found in a file, without locking anything
     Check {
-        /// Markdown, text or PDF file
-        file: PathBuf,
+        /// Markdown, text or PDF file (default: the questions that come with the tool)
+        file: Option<PathBuf>,
         /// Claude model that makes questions when the file has none
         #[arg(long, default_value = quiz::DEFAULT_MODEL)]
         model: String,
@@ -253,13 +254,12 @@ fn main() -> Result<()> {
         },
         Some(Cmd::Quiz { cmd }) => match cmd {
             QuizCmd::Start { file, min, max, now, always, model } => {
-                let password = rpassword::prompt_password("Login password of this computer: ")?;
                 let minutes = |m: u64| Duration::from_secs(m.saturating_mul(60));
                 let opts = quiz::QuizOpts { file, min: minutes(min), max: minutes(max), now, always, model };
-                quiz::run_start(&opts, &password, &mut out, &NEVER)
+                quiz::run_start(&opts, &mut out, &NEVER)
             }
             QuizCmd::Activity => quiz::run_activity(&mut out, &NEVER),
-            QuizCmd::Check { file, model } => quiz::run_check(&file, &model, &mut out, &NEVER),
+            QuizCmd::Check { file, model } => quiz::run_check(file.as_deref(), &model, &mut out, &NEVER),
         },
     }
 }

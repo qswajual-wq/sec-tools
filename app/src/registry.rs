@@ -95,13 +95,6 @@ const QUIZ: Tool = Tool {
             name: "start",
             desc: "Ask questions from time to time; stops when you leave",
             fields: &[
-                Field {
-                    label: "Password",
-                    help: "Login password of this computer. Checked by the system, never saved",
-                    kind: Kind::Secret,
-                    default: "",
-                    saved: None,
-                },
                 QUESTIONS,
                 Field {
                     label: "Min (min)",
@@ -138,21 +131,21 @@ const QUIZ: Tool = Tool {
                     Ok(Duration::from_secs(n.saturating_mul(60)))
                 };
                 let opts = quiz::QuizOpts {
-                    file: path(&v[1], "Questions")?,
-                    min: minutes(&v[2], "Min")?,
-                    max: minutes(&v[3], "Max")?,
-                    now: v[4] == "true",
-                    always: v[5] == "true",
+                    file: optional_path(&v[0]),
+                    min: minutes(&v[1], "Min")?,
+                    max: minutes(&v[2], "Max")?,
+                    now: v[3] == "true",
+                    always: v[4] == "true",
                     model: quiz::DEFAULT_MODEL.to_string(),
                 };
-                quiz::run_start(&opts, &v[0], out, stop)
+                quiz::run_start(&opts, out, stop)
             }),
         },
         Action {
             name: "check",
             desc: "Show the questions found in a file, without locking anything",
             fields: &[QUESTIONS],
-            run: Run::Live(|v, out, stop| quiz::run_check(&path(&v[0], "Questions")?, quiz::DEFAULT_MODEL, out, stop)),
+            run: Run::Live(|v, out, stop| quiz::run_check(optional_path(&v[0]).as_deref(), quiz::DEFAULT_MODEL, out, stop)),
         },
         Action {
             name: "activity",
@@ -165,7 +158,7 @@ const QUIZ: Tool = Tool {
 
 const QUESTIONS: Field = Field {
     label: "Questions",
-    help: "Path of a .md, .txt or .pdf file: Q: / A: lines, or notes that Claude makes questions from",
+    help: "Leave empty: random questions that come with the tool. Or the path of your own .md, .txt or .pdf file",
     kind: Kind::Text,
     default: "",
     saved: None,

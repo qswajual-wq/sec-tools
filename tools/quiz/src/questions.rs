@@ -16,6 +16,9 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 use unicode_normalization::UnicodeNormalization;
 
+/// The questions that come with the tool.
+const BUILT_IN: &str = include_str!("../../../resources/quiz/cau-hoi-he-thong-phan-mem.md");
+
 /// More text than this does not go to Claude in one piece.
 const MAX_CHARS: usize = 400_000;
 const EXTRACT_TIMEOUT: Duration = Duration::from_secs(600);
@@ -35,7 +38,9 @@ pub struct Question {
     pub answer: String,
 }
 
-pub fn load(file: &Path, model: &str, out: &mut dyn Write, stop: &AtomicBool) -> Result<Vec<Question>> {
+/// The questions of a file, or the built-in ones.
+pub fn load(file: Option<&Path>, model: &str, out: &mut dyn Write, stop: &AtomicBool) -> Result<Vec<Question>> {
+    let Some(file) = file else { return Ok(parse_marked(BUILT_IN)) };
     let text = read_text(file)?;
     if text.trim().is_empty() {
         bail!("no text in {} (a scanned PDF has only pictures)", file.display());
@@ -204,6 +209,13 @@ mod tests {
                 q("Cuối?", "Ừ: đúng"),
             ]
         );
+    }
+
+    #[test]
+    fn every_built_in_question_has_an_answer() {
+        let list = parse_marked(BUILT_IN);
+        assert_eq!(list.len(), BUILT_IN.lines().filter(|l| l.starts_with("Q:")).count());
+        assert!(list.len() > 50 && list.iter().all(|q| !q.answer.is_empty()));
     }
 
     #[test]
