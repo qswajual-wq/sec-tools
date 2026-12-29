@@ -1,6 +1,7 @@
 //! The question on the screen: one window over all monitors that holds the
 //! keyboard and the mouse until the question is answered.
 
+use crate::browser::Browser;
 use crate::claude::{self, Verdict};
 use crate::input::{self, Key, Keymap, Line, Typing};
 use crate::password;
@@ -16,7 +17,7 @@ use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::xproto::{
     ChangeWindowAttributesAux, ConfigureWindowAux, ConnectionExt as _, CreateGCAux, CreateWindowAux, EventMask, GrabMode,
-    GrabStatus, ImageFormat, ImageOrder, StackMode, Window, WindowClass,
+    GrabStatus, ImageFormat, ImageOrder, MapState, ModMask, StackMode, Window, WindowClass,
 };
 use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
@@ -26,6 +27,12 @@ use x11rb::{COPY_DEPTH_FROM_PARENT, COPY_FROM_PARENT, CURRENT_TIME};
 const TRIES: u32 = 3;
 /// How long to try for the keyboard: an open menu may hold it for a moment.
 const GRAB_WAIT: Duration = Duration::from_secs(3);
+/// How often to look after the browser while it is open.
+const BROWSER_LOOK: Duration = Duration::from_millis(100);
+/// How long a browser has to show its first window.
+const BROWSER_START: Duration = Duration::from_secs(30);
+/// How long the window manager has to put the browser in front.
+const BROWSER_FRONT: Duration = Duration::from_secs(3);
 
 const BACK: u32 = 0x14171c;
 const BOX: u32 = 0x262b33;
@@ -47,6 +54,17 @@ pub enum End {
     /// Another program holds the keyboard; nothing was shown.
     Busy,
     Stopped,
+}
+
+/// What the user sees.
+#[derive(Debug, PartialEq)]
+enum View {
+    Question,
+    /// The browser starts; the question stays until its window comes.
+    Opening,
+    /// The browser is in front and has the keyboard. `seen`: it has been in
+    /// front, so leaving it now means the user went to another window.
+    Browser { since: Instant, seen: bool },
 }
 
 #[derive(Debug)]
@@ -74,13 +92,28 @@ pub fn ask(next: &mut dyn FnMut() -> Question, typing: &mut Typing, model: &str,
         return Ok(End::Busy);
     }
     let mut round = Round::new(next(), *typing, model);
+    // Closed when it is dropped, at the end of the question.
+    let mut browser: Option<Browser> = None;
+    let mut view = View::Question;
+    let mut looked = Instant::now();
     let mut dirty = true;
     loop {
         if stop.load(Ordering::Relaxed) {
             return Ok(End::Stopped);
         }
+        let browsing = matches!(view, View::Browser { .. });
         while let Some(event) = screen.conn.poll_for_event()? {
             match event {
+                // While the browser is open only F3 comes here: back to the question.
+                Event::KeyPress(press) if browsing => {
+                    if screen.keymap.key(press.detail, press.state.into()) == Some(Key::F3) {
+                        if !screen.take_back()? {
+                            return Ok(End::Busy);
+                        }
+                        view = View::Question;
+                        dirty = true;
+                    }
+                }
                 Event::KeyPress(press) => {
                     if let Some(key) = screen.keymap.key(press.detail, press.state.into()) {
                         if let Some(end) = round.on_key(key, next) {
@@ -92,13 +125,47 @@ pub fn ask(next: &mut dyn FnMut() -> Question, typing: &mut Typing, model: &str,
                 }
                 Event::Expose(_) => dirty = true,
                 // Something came up over the question.
-                Event::VisibilityNotify(_) => screen.raise()?,
+                Event::VisibilityNotify(_) if !browsing => screen.raise()?,
                 Event::ConfigureNotify(change) if change.window == screen.root => {
                     screen.resize(change.width, change.height)?;
+                    if !browsing {
+                        screen.raise()?;
+                    }
                     dirty = true;
                 }
                 Event::MappingNotify(_) => screen.keymap = keymap(&screen.conn)?,
                 _ => {}
+            }
+        }
+        if std::mem::take(&mut round.browse) && view == View::Question {
+            round.browser_note.clear();
+            if browser.as_ref().is_none_or(|b| !b.has_windows()) {
+                // The one before was closed by the user.
+                browser = None;
+                match Browser::open() {
+                    Ok(b) => {
+                        browser = Some(b);
+                        view = View::Opening;
+                        round.browser_note = "Opening the browser...".into();
+                    }
+                    Err(e) => round.browser_note = format!("{e:#}"),
+                }
+            } else {
+                view = View::Opening;
+            }
+            dirty = true;
+        }
+        if let (Some(b), false) = (browser.as_mut(), view == View::Question) {
+            if looked.elapsed() >= BROWSER_LOOK {
+                looked = Instant::now();
+                let before = std::mem::discriminant(&view);
+                view = look_after(b, view, &mut screen, &mut round)?;
+                if std::mem::discriminant(&view) != before {
+                    if view == View::Question && !screen.grabbed {
+                        return Ok(End::Busy);
+                    }
+                    dirty = true;
+                }
             }
         }
         dirty |= round.take_verdict();
@@ -107,6 +174,42 @@ pub fn ask(next: &mut dyn FnMut() -> Question, typing: &mut Typing, model: &str,
             dirty = false;
         }
         thread::sleep(Duration::from_millis(15));
+    }
+}
+
+/// One look at the open browser: what the user sees next.
+fn look_after(browser: &mut Browser, view: View, screen: &mut Screen, round: &mut Round) -> Result<View> {
+    browser.look()?;
+    match view {
+        View::Question => Ok(View::Question),
+        View::Opening if browser.has_windows() => {
+            round.browser_note.clear();
+            screen.release()?;
+            browser.bring()?;
+            screen.restack(browser.frames())?;
+            Ok(View::Browser { since: Instant::now(), seen: false })
+        }
+        View::Opening if browser.opened.elapsed() >= BROWSER_START => {
+            round.browser_note = "The browser did not open.".into();
+            Ok(View::Question)
+        }
+        View::Opening => Ok(View::Opening),
+        View::Browser { since, seen } => {
+            if !browser.has_windows() {
+                screen.take_back()?;
+                return Ok(View::Question);
+            }
+            let in_front = browser.in_front()?;
+            if !in_front && (seen || since.elapsed() >= BROWSER_FRONT) {
+                screen.take_back()?;
+                round.browser_note = "Only the browser can be used while a question is on the screen.".into();
+                return Ok(View::Question);
+            }
+            if !screen.restack(browser.frames())? || !in_front {
+                browser.bring()?;
+            }
+            Ok(View::Browser { since, seen: seen || in_front })
+        }
     }
 }
 
@@ -126,6 +229,10 @@ struct Round<'a> {
     /// Ends a check that is still running when the screen opens.
     cancel: Arc<AtomicBool>,
     model: &'a str,
+    /// F3 was pressed: the browser is wanted.
+    browse: bool,
+    /// What became of the browser, when there is something to say.
+    browser_note: String,
 }
 
 impl Drop for Round<'_> {
@@ -148,6 +255,8 @@ impl<'a> Round<'a> {
             verdict: None,
             cancel: Arc::default(),
             model,
+            browse: false,
+            browser_note: String::new(),
         }
     }
 
@@ -172,6 +281,10 @@ impl<'a> Round<'a> {
                 }
                 _ => {}
             }
+            return None;
+        }
+        if key == Key::F3 {
+            self.browse = true;
             return None;
         }
         if key == Key::F1 {
@@ -326,11 +439,14 @@ impl<'a> Round<'a> {
                 para(&mut canvas, fonts, &text, &mut y, size, color);
                 y += step * 0.2;
             }
+            if !self.browser_note.is_empty() {
+                para(&mut canvas, fonts, &self.browser_note, &mut y, size * 0.8, AMBER);
+            }
             let typing = match self.phase {
                 Phase::Typing => format!("Enter: send    F2: Vietnamese ({})    Ctrl-U: clear    ", self.line.typing().name()),
                 _ => String::new(),
             };
-            format!("{typing}F1: login password    F12: urgent, skip")
+            format!("{typing}F3: browser    F1: login password    F12: urgent, skip")
         };
         y += step * 0.6;
         para(&mut canvas, fonts, &help, &mut y, size * 0.8, DIM);
@@ -346,6 +462,8 @@ struct Screen {
     gc: u32,
     keymap: Keymap,
     swap: bool,
+    /// Keyboard and mouse are held.
+    grabbed: bool,
 }
 
 impl Screen {
@@ -361,21 +479,14 @@ impl Screen {
         let swap = setup.image_byte_order == ImageOrder::MSB_FIRST;
         let keymap = keymap(&conn)?;
         let (window, gc) = (conn.generate_id()?, conn.generate_id()?);
-        Ok(Screen { conn, root: id, size, window, gc, keymap, swap })
+        Ok(Screen { conn, root: id, size, window, gc, keymap, swap, grabbed: false })
     }
 
     /// Take keyboard and mouse, then cover the screen. Returns false, with
     /// nothing changed, when another program holds them.
     fn lock(&mut self) -> Result<bool> {
-        let end = Instant::now() + GRAB_WAIT;
-        while !self.grab()? {
-            self.conn.ungrab_keyboard(CURRENT_TIME)?;
-            self.conn.ungrab_pointer(CURRENT_TIME)?;
-            self.conn.flush()?;
-            if Instant::now() >= end {
-                return Ok(false);
-            }
-            thread::sleep(Duration::from_millis(100));
+        if !self.grab_wait()? {
+            return Ok(false);
         }
         let look = CreateWindowAux::new()
             // The window manager has no say: it cannot move, cover or close it.
@@ -393,6 +504,78 @@ impl Screen {
         self.conn.map_window(self.window)?;
         self.raise()?;
         Ok(true)
+    }
+
+    /// Take keyboard and mouse; false when another program keeps them.
+    fn grab_wait(&mut self) -> Result<bool> {
+        let end = Instant::now() + GRAB_WAIT;
+        while !self.grab()? {
+            self.conn.ungrab_keyboard(CURRENT_TIME)?;
+            self.conn.ungrab_pointer(CURRENT_TIME)?;
+            self.conn.flush()?;
+            if Instant::now() >= end {
+                return Ok(false);
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        self.grabbed = true;
+        Ok(true)
+    }
+
+    /// Let the keyboard and the mouse go to the browser. F3 still comes here.
+    fn release(&mut self) -> Result<()> {
+        self.conn.ungrab_keyboard(CURRENT_TIME)?;
+        self.conn.ungrab_pointer(CURRENT_TIME)?;
+        self.grabbed = false;
+        let mode = GrabMode::ASYNC;
+        for code in self.keymap.codes(input::F3) {
+            // Another program may have F3 for itself: then switching to any
+            // other window, or closing the browser, brings the question back.
+            let _ = self.conn.grab_key(false, self.root, ModMask::ANY, code, mode, mode)?.check();
+        }
+        self.conn.flush()?;
+        Ok(())
+    }
+
+    /// The question again over everything, with keyboard and mouse. False
+    /// when another program keeps them.
+    fn take_back(&mut self) -> Result<bool> {
+        for code in self.keymap.codes(input::F3) {
+            self.conn.ungrab_key(code, self.root, ModMask::ANY)?;
+        }
+        self.raise()?;
+        self.grab_wait()
+    }
+
+    /// Keep the browser over the question and everything else under it.
+    /// Returns false when the browser is not over all other windows.
+    fn restack(&self, frames: &[Window]) -> Result<bool> {
+        let children = self.conn.query_tree(self.root)?.reply()?.children;
+        let Some(top_browser) = children.iter().rposition(|w| frames.contains(w)) else { return Ok(false) };
+        let Some(cover) = children.iter().position(|w| *w == self.window) else { return Ok(false) };
+        // The highest window of another app; menus and tips do not count.
+        let mut top_other = None;
+        for (i, window) in children.iter().enumerate().rev() {
+            if *window == self.window || frames.contains(window) {
+                continue;
+            }
+            let Ok(look) = self.conn.get_window_attributes(*window)?.reply() else { continue };
+            if look.map_state == MapState::VIEWABLE && !look.override_redirect {
+                top_other = Some(i);
+                break;
+            }
+        }
+        let on_top = top_other.is_none_or(|other| other < top_browser);
+        // Right over that window, which hides it; else right under the browser.
+        let (place, mode, fits) = match top_other {
+            Some(other) if on_top => (children[other], StackMode::ABOVE, cover == other + 1),
+            _ => (children[top_browser], StackMode::BELOW, cover + 1 == top_browser),
+        };
+        if !fits {
+            self.conn.configure_window(self.window, &ConfigureWindowAux::new().sibling(place).stack_mode(mode))?;
+            self.conn.flush()?;
+        }
+        Ok(on_top)
     }
 
     fn grab(&self) -> Result<bool> {
@@ -414,7 +597,7 @@ impl Screen {
     fn resize(&mut self, width: u16, height: u16) -> Result<()> {
         self.size = (width, height);
         let size = ConfigureWindowAux::new().x(0).y(0).width(u32::from(width)).height(u32::from(height));
-        self.conn.configure_window(self.window, &size.stack_mode(StackMode::ABOVE))?;
+        self.conn.configure_window(self.window, &size)?;
         self.conn.clear_area(false, self.window, 0, 0, 0, 0)?;
         self.conn.flush()?;
         Ok(())
@@ -513,6 +696,19 @@ mod tests {
             prepare(&mut round);
             assert_eq!(round.on_key(Key::F12, &mut next), Some(End::Skipped));
         }
+    }
+
+    #[test]
+    fn f3_asks_for_the_browser_but_not_inside_the_password() {
+        let mut next = || question("2");
+        let mut round = Round::new(question("1"), Typing::Vni, "opus");
+        round.phase = Phase::Checking;
+        assert_eq!(round.on_key(Key::F3, &mut next), None);
+        assert!(std::mem::take(&mut round.browse));
+        round.on_key(Key::F1, &mut next);
+        round.on_key(Key::F3, &mut next);
+        assert!(!round.browse);
+        assert_eq!(round.line.text(), "");
     }
 
     #[test]

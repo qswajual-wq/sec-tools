@@ -21,7 +21,7 @@ const WAITING: Duration = Duration::from_secs(60);
 /// A look at YouTube is not a break yet: free time has to last this long.
 const FREE_FOR: Duration = Duration::from_secs(2 * 60);
 
-const BROWSERS: &[&str] =
+pub const BROWSERS: &[&str] =
     &["chrom", "firefox", "brave", "edge", "opera", "vivaldi", "librewolf", "zen", "epiphany"];
 /// Parts of the names of apps that are not for work.
 const FREE_APPS: &[&str] = &["vlc", "mpv", "totem", "celluloid", "spotify", "rhythmbox", "steam", "lutris", "heroic"];

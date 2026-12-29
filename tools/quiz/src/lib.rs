@@ -14,6 +14,8 @@ use std::time::Duration;
 #[cfg(target_os = "linux")]
 mod activity;
 #[cfg(target_os = "linux")]
+mod browser;
+#[cfg(target_os = "linux")]
 mod claude;
 #[cfg(target_os = "linux")]
 mod input;

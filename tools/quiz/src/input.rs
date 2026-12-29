@@ -21,10 +21,14 @@ pub enum Key {
     End,
     F1,
     F2,
+    F3,
     F12,
     /// Ctrl-U: empty the line.
     Clear,
 }
+
+/// The key symbol of F3.
+pub const F3: u32 = 0xffc0;
 
 const SHIFT: u16 = 1;
 const CAPS: u16 = 2;
@@ -40,6 +44,12 @@ pub struct Keymap {
 }
 
 impl Keymap {
+    /// The key codes that give this symbol.
+    pub fn codes(&self, sym: u32) -> Vec<u8> {
+        let keys = self.syms.chunks(self.per_key.max(1)).enumerate();
+        keys.filter(|(_, syms)| syms.contains(&sym)).filter_map(|(i, _)| u8::try_from(usize::from(self.first) + i).ok()).collect()
+    }
+
     pub fn key(&self, code: u8, state: u16) -> Option<Key> {
         let start = usize::from(code.checked_sub(self.first)?) * self.per_key;
         let syms = self.syms.get(start..start + self.per_key)?;
@@ -65,6 +75,7 @@ impl Keymap {
             0xff57 | 0xff9c => return Some(Key::End),
             0xffbe => return Some(Key::F1),
             0xffbf => return Some(Key::F2),
+            F3 => return Some(Key::F3),
             0xffc9 => return Some(Key::F12),
             _ => {}
         }
@@ -431,5 +442,12 @@ mod tests {
         assert_eq!((map.key(10, NUM), map.key(10, 0)), (c('1'), Some(Key::End)));
         assert_eq!((map.key(11, 0), map.key(12, CTRL), map.key(8, CTRL)), (Some(Key::Enter), Some(Key::Clear), None));
         assert_eq!((map.key(7, 0), map.key(200, 0)), (None, None));
+    }
+
+    #[test]
+    fn f3_is_found_on_its_keys() {
+        let map = Keymap { first: 8, per_key: 2, syms: vec![0x61, 0x41, F3, 0, 0xff0d, 0, 0, F3] };
+        assert_eq!(map.codes(F3), [9, 11]);
+        assert_eq!(map.key(9, 0), Some(Key::F3));
     }
 }

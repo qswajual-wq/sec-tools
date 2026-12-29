@@ -384,7 +384,13 @@ tắt hẳn phần này. Tên cửa sổ chỉ được đọc trên máy, khôn
 | `Ctrl-U` | Xoá hết ô nhập |
 | `F12` | Có việc gấp: mở máy ngay, không cần mật khẩu. Câu sau đến theo nhịp bình thường |
 | `F1` | Mở máy bằng mật khẩu đăng nhập, các câu sau vẫn theo nhịp cũ |
+| `F3` | Mở trình duyệt để tra cứu. `F3` lần nữa thì quay lại câu hỏi |
 
+- **Tra cứu**: `F3` mở một trình duyệt riêng (Chrome/Chromium/Brave/Edge, không có thì
+  Firefox), có profile riêng nên đăng nhập được giữ cho lần sau. Chỉ dùng được đúng trình
+  duyệt đó: chuyển sang cửa sổ khác là câu hỏi phủ lại ngay. Trình duyệt vẫn mở phía sau,
+  `F3` để quay lại; đóng nó rồi `F3` thì mở cái mới. Trả lời xong thì trình duyệt tự đóng.
+  Trong trình duyệt chưa gõ câu trả lời được, phải `F3` về màn hình câu hỏi.
 - Bộ gõ của máy không vào được màn hình này nên tool tự gõ dấu. Kiểu gõ lúc đầu lấy theo
   ibus-bamboo, không có thì là VNI. Telex có thể làm sai từ tiếng Anh (`server` thành `sever`).
 - Chỉ cần đúng ý chính tổng quát, không cần giống đáp án hay đủ mọi ý.
