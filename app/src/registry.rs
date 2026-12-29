@@ -83,8 +83,8 @@ static TOOLS: &[Tool] = &[MANGA, QUIZ, AUTH];
 
 const MANGA: Tool = Tool {
     name: "manga",
-    desc: "Manga zips: count images, pack into batches, split by pages, watch Downloads",
-    actions: &[COUNT, PACK, SPLIT, WATCH],
+    desc: "Manga zips: count images, pack into batches, split by pages, rezip, watch Downloads",
+    actions: &[COUNT, PACK, SPLIT, REZIP, WATCH],
 };
 
 const QUIZ: Tool = Tool {
@@ -239,6 +239,42 @@ const SPLIT: Action = Action {
             dry_run: v[3] == "true",
         };
         zipsplit::run_split(&opts, out, stop).map(drop)
+    }),
+};
+
+const REZIP: Action = Action {
+    name: "rezip",
+    desc: "Every zip and folder -> <name>.zip holding <name>/<images>",
+    fields: &[
+        Field {
+            label: "Input",
+            help: "A folder: each zip and each folder directly inside it is converted. Or one zip. The originals stay",
+            kind: Kind::FolderOrZip,
+            default: ".",
+            saved: None,
+        },
+        Field {
+            label: "Output",
+            help: "Folder the new zips go into; a zip that is already there is kept",
+            kind: Kind::Folder,
+            default: "./rezip",
+            saved: None,
+        },
+        Field {
+            label: "Dry run",
+            help: "Off: write the zips. On: only show what would be made",
+            kind: Kind::Toggle,
+            default: "false",
+            saved: None,
+        },
+    ],
+    run: Run::Live(|v, out, stop| {
+        let opts = rezip::RezipOpts {
+            inputs: vec![path(&v[0], "Input")?],
+            out: path(&v[1], "Output")?,
+            dry_run: v[2] == "true",
+        };
+        rezip::run_rezip(&opts, out, stop).map(drop)
     }),
 };
 

@@ -66,7 +66,7 @@ danh sách chỉ để chọn nhanh.
 #### Chọn đường dẫn cho ô nhập
 
 Bảng chọn này cũng dùng được cho mọi ô nhập đường dẫn trong form: `Input` và
-`Output` của `manga count` / `pack` / `split`, `Watch` và `Move to` của
+`Output` của `manga count` / `pack` / `split` / `rezip`, `Watch` và `Move to` của
 `manga watch`. Đứng ở ô đó (dòng ô hiện `<ctrl-o> browse`) rồi nhấn `Ctrl-O` hoặc `F2`.
 Vẫn gõ hoặc dán đường dẫn vào ô như cũ được.
 
@@ -89,6 +89,7 @@ một lệnh con (`sec-tools manga <lệnh>`):
 | `count` | Đếm số ảnh trong từng zip |
 | `pack` | Copy các zip vào các folder, mỗi folder tối đa N ảnh; có thể upload lên ichigo.moe ngay sau đó |
 | `split` | Chia một zip thành nhiều zip nhỏ, mỗi zip N ảnh, theo thứ tự trang |
+| `rezip` | Đưa mọi zip và folder về cùng một dạng: `{tên}.zip` chứa `{tên}/` rồi tới ảnh |
 | `watch` | Theo dõi Downloads, chuyển zip/rar mới tải xong sang một thư mục |
 
 ### count, pack: đếm ảnh, xếp zip vào các folder
@@ -237,6 +238,40 @@ bằng `Ctrl-O`.
 - **Không ghi đè**: nếu `book_1.zip` … đã có trong thư mục Output thì tool dừng
   trước khi ghi gì. Nếu hai ảnh ở hai thư mục con trùng tên (vd. `a/1.png` và
   `b/1.png`) thì tool báo lỗi, vì trong zip mới chúng nằm chung một thư mục.
+
+### rezip: đưa mọi zip và folder về cùng một dạng
+
+Biến từng file zip và từng folder ảnh thành `{tên}.zip`, bên trong là một thư mục
+`{tên}/` chứa thẳng ảnh. `{tên}` là tên cũ của file zip hoặc folder:
+
+```
+naruto.zip  (ảnh nằm ngay ngoài)     ->  rezip/naruto.zip   ->  naruto/1.png …
+bleach.zip  (abc/xyz/1.png …)        ->  rezip/bleach.zip   ->  bleach/1.png …
+One Piece/  (folder ảnh)             ->  rezip/One Piece.zip ->  One Piece/1.png …
+```
+
+```sh
+sec-tools manga rezip .                       # mọi zip và folder ở đây, ra ./rezip
+sec-tools manga rezip ./truyen --out ./moi
+sec-tools manga rezip ./truyen --dry-run      # chỉ xem sẽ tạo ra gì
+```
+
+Trong giao diện: chọn `manga` > `rezip`.
+
+- **Input** là thư mục chứa các zip và folder cần đổi (chỉ lấy những cái nằm ngay
+  trong đó, bỏ qua folder ẩn và chính thư mục Output), hoặc một file zip. Nếu thư
+  mục chỉ có ảnh thì cả thư mục đó thành một zip.
+- **Bản gốc không bị đụng tới**, ảnh giữ nguyên từng byte. Cần đủ dung lượng đĩa cho
+  bản mới.
+- **Ảnh nằm trong nhiều thư mục con** được gom vào một thư mục. Tên ảnh giữ nguyên;
+  chỉ khi trùng tên hoặc sai thứ tự trang (vd. `ch1/1.png` và `ch2/1.png`) thì tên
+  thư mục con được ghép vào trước: `ch1_1.png`, `ch2_1.png`.
+- Chỉ lấy ảnh (cùng danh sách đuôi file như `count`). Zip hay folder không có ảnh
+  thì bỏ qua.
+- **Không ghi đè**: zip đã có trong Output được giữ nguyên và bỏ qua, nên chạy lại
+  chỉ làm thêm cái mới.
+- Zip hỏng, hoặc zip và folder trùng tên nhau (`a.zip` và `a/`: zip được làm trước),
+  được ghi `FAILED` kèm lý do; các cái khác vẫn làm tiếp.
 
 ### watch: theo dõi Downloads
 

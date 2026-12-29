@@ -27,7 +27,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Manga zips: count images, pack into batches, split by pages, watch Downloads
+    /// Manga zips: count images, pack into batches, split by pages, rezip, watch Downloads
     Manga {
         #[command(subcommand)]
         cmd: MangaCmd,
@@ -155,6 +155,19 @@ enum MangaCmd {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Turn every zip and folder into <name>.zip holding <name>/<images>
+    Rezip {
+        /// Zip files, or folders whose zips and subfolders are all converted.
+        /// A folder that holds only images is converted itself
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Folder the new zips go into
+        #[arg(short, long, default_value = "rezip")]
+        out: PathBuf,
+        /// Only print what would be made, write nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Watch the Downloads folder and move new .zip/.rar files into a folder.
     /// Runs until stopped with Ctrl-C
     Watch {
@@ -223,6 +236,9 @@ fn main() -> Result<()> {
             }
             MangaCmd::Split { inputs, out: dest, per_zip, dry_run } => {
                 zipsplit::run_split(&zipsplit::SplitOpts { inputs, out: dest, per_zip, dry_run }, &mut out, &NEVER).map(drop)
+            }
+            MangaCmd::Rezip { inputs, out: dest, dry_run } => {
+                rezip::run_rezip(&rezip::RezipOpts { inputs, out: dest, dry_run }, &mut out, &NEVER).map(drop)
             }
             MangaCmd::Watch { dir, to, interval } => dlwatch::run_watch(
                 &dlwatch::WatchOpts { dir, dest: to, interval: Duration::from_secs(interval.max(1)) },

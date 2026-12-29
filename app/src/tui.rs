@@ -832,7 +832,7 @@ fn draw_tools(f: &mut Frame, app: &App, area: Rect) {
         panel("tools", Some(tools.len()), AQUA),
         &["NAME", "ACTIONS", "DESCRIPTION"],
         rows,
-        &[Constraint::Length(16), Constraint::Length(27), Constraint::Min(10)],
+        &[Constraint::Length(10), Constraint::Length(33), Constraint::Min(10)],
         app.tool,
     );
 }
@@ -971,7 +971,7 @@ mod tests {
         let app = App::new();
         let text = screen_text(&app);
         assert!(text.contains("tools[3]"), "{text}");
-        assert!(text.contains("manga") && text.contains("count, pack, split, watch"), "{text}");
+        assert!(text.contains("manga") && text.contains("count, pack, split, rezip, watch"), "{text}");
         assert!(text.contains("quiz") && text.contains("start, check, activity"), "{text}");
         assert!(text.contains("auth"));
         assert!(!text.contains("ichigo") && !text.contains("zipsort"), "{text}");
