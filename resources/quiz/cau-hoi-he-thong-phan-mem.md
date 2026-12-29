@@ -1,6 +1,21 @@
 # Bộ câu hỏi ôn tập Case Study Hệ Thống Phần Mềm
 
-Soạn từ `Case-Study-He-Thong-Phan-Mem.pdf` (bản 1.2). Số trong ngoặc là số case trong tài liệu.
+Phần 0 tới 13 và phụ lục soạn từ `Case-Study-He-Thong-Phan-Mem.pdf` (bản 1.2), số trong ngoặc là số case trong tài liệu.
+Phần 14 là tình huống hay gặp khi đi làm, có câu dựa theo mục "Biến thể tình huống" của tài liệu.
+Phần 15 là sự cố thật đã công bố, soạn từ các bài sau:
+
+- GitLab 2017: https://about.gitlab.com/blog/postmortem-of-database-outage-of-january-31/
+- Knight Capital 2012: https://www.sec.gov/news/press-release/2013-222
+- AWS S3 2017: https://aws.amazon.com/message/41926/
+- GitHub 2018: https://github.blog/2018-10-30-oct21-post-incident-analysis/
+- O2 / Ericsson 2018: https://techcrunch.com/2018/12/07/heres-what-caused-yesterdays-o2-and-softbank-outages
+- Cloudflare 2019: https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019
+- Facebook 2021: https://engineering.fb.com/2021/10/05/networking-traffic/outage-details/
+- Roblox 2021: https://about.roblox.com/newsroom/2022/01/roblox-return-to-service-10-28-10-31-2021
+- CrowdStrike 2024: https://www.crowdstrike.com/en-us/blog/channel-file-291-rca-available/
+- AWS DynamoDB 2025: https://www.infoq.com/news/2025/11/aws-dynamodb-outage-postmortem
+- Cloudflare 2025: https://blog.cloudflare.com/18-november-2025-outage/
+
 Từ chuyên ngành để tiếng Anh. Đáp án chỉ ghi ý chính, trả lời đúng ý tổng quát là được.
 
 ## Khung phân tích chung
@@ -260,3 +275,139 @@ A: Ảnh hưởng tới ai và phải làm gì tiếp theo (có runbook). Alert 
 
 Q: Vì sao "nhắc team cẩn thận hơn" không đủ làm action item sau sự cố? (Phụ lục B)
 A: Nó dựa vào trí nhớ con người nên lỗi sẽ quay lại. Cần ít nhất một việc khiến lỗi không thể xảy ra (constraint, thiết kế) hoặc bị bắt tự động trước production (test, CI).
+
+## 14. Tình huống hay gặp khi đi làm
+
+Q: Vừa deploy xong 5 phút thì error rate tăng từ 0,1% lên 15%. Bạn chưa biết bug ở đâu. Việc đầu tiên nên làm là gì? (Thực tế)
+A: Rollback về bản trước (hoặc tắt feature flag) để cầm máu trước, tìm nguyên nhân sau. Kiểm tra trước là bản cũ còn chạy được với schema DB hiện tại.
+
+Q: Bạn chạy nhầm UPDATE thiếu WHERE trên DB production, cả bảng khách hàng bị sửa. Xử lý thế nào ngay lúc đó? (Thực tế)
+A: Còn trong transaction thì ROLLBACK. Đã commit thì báo team ngay, chặn việc ghi tiếp vào bảng, rồi lấy lại dữ liệu từ backup hoặc point-in-time recovery ở một DB khác và chép về. Không tự sửa mò một mình.
+
+Q: Làm gì để không ai có thể lỡ tay xóa hay sửa cả bảng trên production nữa? (Thực tế)
+A: Mặc định chỉ có quyền read-only, muốn sửa phải qua script được review. Chạy trong transaction, SELECT xem trước số dòng, và có backup đã test restore.
+
+Q: Server báo "No space left on device", app không ghi được gì. Thủ phạm hay gặp nhất là gì và phòng thế nào? (Thực tế)
+A: Thường là log phình to, file tạm hoặc Docker image cũ. Dọn để cầm máu, sau đó bật log rotation, giới hạn dung lượng và đặt alert khi disk tới khoảng 80%.
+
+Q: Sáng thứ Hai cả website báo lỗi chứng chỉ không an toàn, dù không ai deploy gì. Chuyện gì đã xảy ra và làm sao để không lặp lại? (Thực tế)
+A: TLS certificate hết hạn. Cần tự động gia hạn, và alert khi cert còn khoảng 30 ngày để biết cả khi việc gia hạn tự động bị fail.
+
+Q: Dev push nhầm AWS key lên một repo public trên GitHub rồi xóa commit ngay sau 2 phút. Vậy đã an toàn chưa? Phải làm gì? (Thực tế)
+A: Chưa. Bot quét GitHub liên tục và key vẫn còn trong git history. Phải revoke key ngay và tạo key mới, xem log xem key đã bị dùng chưa, rồi thêm secret scanning trước khi push.
+
+Q: Staging chạy tốt, lên production thì app không start được vì thiếu một biến môi trường. Phòng lỗi này thế nào? (Thực tế)
+A: App kiểm tra đủ config lúc start và báo rõ thiếu biến nào. Khai báo config trong code được review cho mọi môi trường, và deploy kiểu rolling để bản lỗi không nhận traffic.
+
+Q: Pod trên Kubernetes cứ chạy vài giờ là bị OOMKilled rồi restart. Bạn điều tra theo hướng nào? (Thực tế)
+A: Xem memory tăng dần hay tăng vọt. Tăng dần là memory leak: lấy heap dump, tìm cache không giới hạn hoặc listener không gỡ. Tăng vọt là do một request nặng như load cả bảng. Chỉ tăng limit thì mới là cầm máu.
+
+Q: DB chậm vài giây làm Kubernetes restart toàn bộ pod liên tục, sự cố nặng hơn hẳn. Liveness probe đã được viết sai thế nào? (Thực tế)
+A: Liveness probe có kiểm tra cả DB, nên DB chậm là pod khỏe cũng bị restart. Liveness chỉ nên xem process còn sống không, còn dependency thì để readiness probe.
+
+Q: Dev test chức năng gửi mail ở staging, 20.000 khách thật nhận được mail "test 123". Vì sao xảy ra và chặn thế nào? (Thực tế)
+A: Staging dùng bản sao dữ liệu production và email provider thật. Phải ẩn danh dữ liệu khi copy về, và môi trường không phải production chỉ gửi vào mail sandbox hoặc danh sách cho phép.
+
+Q: Backup DB chạy mỗi đêm và luôn báo "success". Tới lúc cần thì file backup rỗng. Bài học là gì? (Thực tế)
+A: Backup chưa từng restore thử thì chưa phải là backup. Phải test restore định kỳ, kiểm tra kích thước và số dòng, và alert khi bất thường.
+
+Q: Cột id kiểu INT của bảng log chạm mốc khoảng 2,1 tỉ và mọi lệnh INSERT đều lỗi. Vì sao và phòng thế nào? (Thực tế)
+A: Hết giá trị của kiểu INT 32-bit. Dùng BIGINT cho bảng lớn, và theo dõi mức đã dùng của id để chuyển đổi từ sớm, vì đổi kiểu trên bảng khổng lồ rất lâu và gây lock.
+
+Q: Khách bấm "Thanh toán" hai lần vì trang load chậm, và bị tạo hai đơn. Disable nút sau khi bấm đã đủ chưa? (Thực tế)
+A: Chưa đủ, vì khách có thể refresh, mở hai tab hoặc mạng tự retry. Client gửi idempotency key tạo lúc mở form, server có UNIQUE theo key đó và trả lại đơn cũ.
+
+Q: Voucher giới hạn 100 lượt nhưng có 150 người dùng được. Lỗi ở đâu và sửa thế nào? (Thực tế)
+A: Race condition: code đếm số lượt rồi mới ghi. Dùng một lệnh UPDATE tăng used với điều kiện used < 100, hoặc constraint ở DB, không đổi được dòng nào thì báo hết lượt.
+
+Q: Bạn đổi URL trên trình duyệt từ /orders/1001 thành /orders/1002 và xem được đơn của người khác. Đây là lỗi gì và sửa thế nào? (Thực tế)
+A: IDOR, thiếu kiểm tra quyền trên từng bản ghi. Server phải kiểm tra đơn có thuộc về user đang đăng nhập không, ở một tầng chung cho mọi endpoint. Dùng UUID chỉ là lớp phụ.
+
+Q: Sau khi thêm cache, khách B mở trang tài khoản lại thấy tên và đơn hàng của khách A. Nguyên nhân thường là gì? (Thực tế)
+A: Cache key thiếu user id hoặc tenant id, hoặc CDN cache cả response riêng tư. Đưa user/tenant vào key và đặt Cache-Control: private cho dữ liệu cá nhân. Phải purge cache ngay.
+
+Q: Redis chỉ dùng để cache mà khi Redis sập thì cả website sập theo. Code sai ở đâu? Có rủi ro gì khi sửa? (Thực tế)
+A: Code để lỗi cache làm fail request. Phải coi lỗi cache như cache miss và đọc DB, với timeout ngắn. Rủi ro là toàn bộ tải dồn về DB, nên cần giới hạn hoặc circuit breaker.
+
+Q: Bạn xóa cột cũ trong DB cùng lúc với deploy code mới. Trong vài phút deploy, nhiều request bị lỗi 500. Vì sao? (Thực tế)
+A: Khi rolling deploy, pod chạy code cũ vẫn còn và vẫn đọc cột đó. Phải deploy code không dùng cột trước, chờ ổn định, rồi mới xóa cột ở lần sau.
+
+Q: Backend đổi tên một field trong JSON response. Web chạy bình thường nhưng app mobile của nhiều khách bị crash. Vì sao và nên làm thế nào? (Thực tế)
+A: Khách chưa update app nên bản cũ vẫn cần field cũ. API phải backward compatible: chỉ thêm field, giữ field cũ một thời gian hoặc dùng API versioning, và theo dõi còn bao nhiêu app cũ.
+
+Q: Khách nhập CSV 10.000 dòng, dòng 500 sai định dạng làm cả file fail, chạy lại thì 499 dòng đầu bị trùng. Thiết kế lại thế nào? (Thực tế)
+A: Kiểm tra cả file trước, xử lý theo batch, dòng lỗi thì ghi vào report cho khách sửa thay vì dừng hết. Upsert theo key để chạy lại không bị trùng.
+
+Q: Admin bấm export 2 triệu dòng ra Excel, server hết memory và mọi người bị văng. Nên làm thế nào? (Thực tế)
+A: Chạy export ở background job, đọc và ghi từng phần (stream) thay vì load hết vào memory, xong thì gửi link tải. Giới hạn số export chạy cùng lúc.
+
+Q: Queue bình thường trống, sáng nay có 2 triệu message đang chờ và vẫn tăng. Bạn kiểm tra những gì? (Thực tế)
+A: So tốc độ vào với tốc độ xử lý: producer có đẩy bất thường không, consumer có chết, chậm hoặc kẹt poison message không. Thêm consumer chỉ có ích khi DB hay API phía sau chịu nổi.
+
+Q: Consumer nhận event "đơn đã tạo" nhưng đọc DB thì không thấy đơn. Một giây sau đọc lại thì có. Nêu hai nguyên nhân có thể. (Thực tế)
+A: Event được publish trước khi transaction commit, hoặc consumer đọc từ replica đang bị lag. Dùng outbox để publish sau commit, đọc từ primary hoặc retry có delay.
+
+Q: Code chạy đúng trên máy dev, nhưng trên server thì doanh thu của ngày bị thiếu các đơn trước 7 giờ sáng. Vì sao? (Thực tế)
+A: Server cắt ngày theo UTC, còn Việt Nam là UTC+7 nên đơn trước 7 giờ sáng bị tính vào hôm trước. Phải cắt ngày theo timezone của cửa hàng và ghi rõ timezone trong query.
+
+Q: Hóa đơn cloud tháng này tăng gấp 10 lần mà traffic không đổi. Bạn tìm ở đâu và phòng thế nào? (Thực tế)
+A: Xem chi phí theo service và theo ngày để thấy lúc bắt đầu tăng. Hay gặp: key bị lộ, vòng lặp gọi function hoặc API, log quá nhiều, tài nguyên quên tắt. Đặt budget alert và quota.
+
+Q: API chạy 50ms ở máy dev nhưng 5 giây ở production với cùng code. Bạn nghĩ tới điều gì đầu tiên và kiểm tra bằng cách nào? (Thực tế)
+A: Dữ liệu production lớn hơn nhiều nên lộ ra thiếu index hoặc N+1. Xem trace hoặc slow query log, chạy EXPLAIN trên query với lượng dữ liệu tương đương.
+
+Q: Khách báo lỗi "thỉnh thoảng mới bị", bạn thử mãi không ra. Làm sao để điều tra? (Thực tế)
+A: Lấy thời điểm và user cụ thể, tra log và trace theo request id. Tìm điểm chung như một pod, một version, một loại dữ liệu. Chưa đủ thông tin thì thêm log rồi chờ lần sau, không đoán mò để sửa.
+
+Q: Một library nhỏ bạn dùng bị cài mã độc ở bản mới và build tự động kéo về. Phòng loại rủi ro này thế nào? (Thực tế)
+A: Supply chain attack. Dùng lockfile để ghim version và hash, không tự lấy bản mới nhất, quét dependency, chờ một thời gian trước khi update, và hạn chế secret trong CI.
+
+Q: Sếp muốn deploy tính năng lớn vào 5 giờ chiều thứ Sáu. Bạn nêu rủi ro gì và đề nghị phương án nào? (Thực tế)
+A: Có lỗi thì ít người trực và khó xử lý vào cuối tuần. Đề nghị dời sang đầu tuần, hoặc deploy nhưng tắt bằng feature flag rồi bật dần (canary), có sẵn cách rollback và người on-call.
+
+Q: Đang có sự cố lớn, 8 người cùng vào sửa, mỗi người đổi một thứ và không ai biết thay đổi nào có tác dụng. Nên tổ chức thế nào? (Thực tế)
+A: Cử một incident commander điều phối, mỗi lần chỉ đổi một thứ và ghi lại timeline. Có một người riêng lo thông báo cho khách và sếp. Ưu tiên cầm máu trước khi tìm root cause.
+
+## 15. Sự cố thật đã công bố
+
+Q: Năm 2017, một engineer của GitLab xóa nhầm thư mục dữ liệu trên DB primary vì tưởng đang ở máy replica. Khoảng 6 giờ dữ liệu bị mất vì các loại backup đều không dùng được như mong đợi. Rút ra hai bài học. (GitLab 2017)
+A: Backup phải được restore thử thường xuyên và có alert khi fail. Lệnh nguy hiểm trên production cần rào chắn: phân biệt rõ máy nào là máy nào, có người thứ hai xem, có runbook.
+
+Q: Năm 2012, Knight Capital deploy code mới nhưng sót 1 trong 8 server. Server đó chạy lại code cũ đã bỏ từ lâu vì một flag cũ được tái sử dụng, công ty mất hơn 440 triệu USD trong khoảng 45 phút. Những lỗi quy trình nào dẫn tới việc này? (Knight Capital 2012)
+A: Deploy bằng tay, không kiểm tra mọi server có cùng version. Không xóa dead code, lại dùng lại flag cũ cho nghĩa mới. Có email cảnh báo mà không ai xử lý, và không có kill switch để dừng ngay.
+
+Q: Năm 2017, một lệnh gõ sai tham số đã gỡ quá nhiều server của Amazon S3, làm nhiều website sập theo. Công cụ vận hành nên được thiết kế thế nào để gõ nhầm không gây thảm họa? (AWS S3 2017)
+A: Công cụ phải có giới hạn an toàn: gỡ từ từ, từ chối khi xuống dưới mức capacity tối thiểu, có bước xem trước và xác nhận. Không dựa vào việc con người gõ đúng.
+
+Q: Khi S3 sập năm 2017, AWS không cập nhật được trang status vì trang đó cũng phụ thuộc vào S3. Năm 2021 Roblox cũng khó tìm lỗi vì hệ thống monitoring phụ thuộc vào Consul đang hỏng. Bài học chung là gì? (AWS S3 2017, Roblox 2021)
+A: Monitoring, trang status và công cụ xử lý sự cố không được phụ thuộc vào chính hệ thống mà chúng theo dõi. Phải tách riêng hạ tầng.
+
+Q: Năm 2018, GitHub mất kết nối giữa hai nơi chỉ 43 giây nhưng dịch vụ bị ảnh hưởng hơn 24 giờ. DB tự failover sang bờ Tây trong khi bờ Đông còn các write chưa được replicate. Vì sao khôi phục lâu như vậy? (GitHub 2018)
+A: Hai bên đều có write mà bên kia không có, nên không thể chuyển về ngay mà không mất dữ liệu. Phải restore và đối chiếu. GitHub chọn giữ đúng dữ liệu thay vì chạy lại nhanh. Failover tự động giữa các vùng cần rất thận trọng.
+
+Q: Năm 2018, hàng chục triệu khách của mạng O2 ở Anh mất data gần một ngày vì một certificate trong phần mềm của Ericsson hết hạn. Vì sao lỗi này nguy hiểm dù rất đơn giản, và phòng thế nào? (O2 / Ericsson 2018)
+A: Nó làm mọi máy dùng cùng version hỏng cùng một lúc và không liên quan tới lần deploy nào. Cần danh sách mọi certificate kể cả của vendor, alert trước ngày hết hạn và tự động gia hạn.
+
+Q: Năm 2019, một regex mới trong firewall của Cloudflare làm CPU lên 100% trên toàn cầu, nhiều website báo lỗi 502 trong 27 phút. Ngoài việc regex viết dở, sai lầm lớn trong cách deploy là gì? (Cloudflare 2019)
+A: Rule được đưa ra toàn cầu cùng một lúc, không qua canary hay rollout từng phần. Cũng thiếu test hiệu năng và giới hạn CPU cho regex. Regex bị backtracking nên thời gian chạy tăng vọt.
+
+Q: Năm 2021, một lệnh bảo trì làm đứt mạng backbone của Facebook. DNS không truy cập được, công cụ nội bộ cũng chết nên engineer phải tới tận data center. Thiết kế nào giúp khôi phục nhanh hơn? (Facebook 2021)
+A: Có đường truy cập dự phòng độc lập với mạng chính (out-of-band), công cụ khẩn cấp không phụ thuộc DNS và mạng nội bộ. Diễn tập cả trường hợp mất toàn bộ backbone.
+
+Q: Năm 2021, Roblox sập 73 giờ. Một nguyên nhân là tính năng streaming mới của Consul hoạt động kém khi tải đọc ghi rất cao, và nhiều service lõi dùng chung một cluster Consul. Rút ra bài học gì về kiến trúc và về việc bật tính năng mới? (Roblox 2021)
+A: Một cluster chung cho mọi thứ là single point of failure, cần tách ra để giới hạn phạm vi ảnh hưởng. Tính năng mới của hạ tầng phải test với tải thật và bật dần, tắt lại được.
+
+Q: Năm 2024, một file cấu hình của CrowdStrike làm hơn 8 triệu máy Windows lỗi màn hình xanh. Đó không phải bản update phần mềm mà chỉ là "content". Bài học là gì? (CrowdStrike 2024)
+A: Config và data cũng có thể làm sập hệ thống như code, nên phải được test và rollout từng đợt như code. Chương trình đọc file phải kiểm tra dữ liệu đầu vào và không crash khi file sai.
+
+Q: Tháng 10/2025, hai tiến trình tự động cùng cập nhật DNS của DynamoDB. Một tiến trình bị chậm, tiến trình kia dọn "bản cũ", và record DNS bị rỗng, kéo theo nhiều dịch vụ AWS ở us-east-1. Đây là loại lỗi gì và chặn thế nào? (AWS 2025)
+A: Race condition: tiến trình chậm làm việc dựa trên thông tin đã cũ. Kiểm tra version ngay lúc ghi (như fencing token), không cho xóa bản đang dùng, và từ chối kết quả vô lý như record rỗng.
+
+Q: Tháng 11/2025, đổi quyền trong DB làm một query của Cloudflare trả về dòng trùng, file cấu hình to gấp đôi, vượt giới hạn cứng và làm proxy crash trên toàn mạng. Nên thêm những lớp bảo vệ nào? (Cloudflare 2025)
+A: Kiểm tra file sinh ra (kích thước, dòng trùng) trước khi phát đi, rollout từng phần, và proxy gặp file sai thì giữ bản tốt gần nhất thay vì crash. Có cách dừng phát file ngay.
+
+Q: Lỗ hổng Log4Shell cuối năm 2021 nằm trong Log4j, thư viện log mà rất nhiều ứng dụng Java dùng, đôi khi không hề biết. Khi có tin như vậy, việc đầu tiên công ty cần trả lời được là gì? (Log4Shell 2021)
+A: Mình có dùng nó không, ở đâu, version nào, kể cả dependency gián tiếp. Cần danh sách dependency của mọi service (SBOM) để vá nhanh, tạm chặn trong lúc chờ vá và kiểm tra dấu hiệu bị tấn công.
+
+Q: Năm 2016, package left-pad chỉ có 11 dòng bị tác giả gỡ khỏi npm, làm build của rất nhiều dự án bị hỏng. Bảo vệ build của mình thế nào? (left-pad 2016)
+A: Không để build phụ thuộc hoàn toàn vào registry public: dùng lockfile, có registry mirror hoặc cache nội bộ. Cân nhắc trước khi thêm dependency cho việc quá nhỏ.
