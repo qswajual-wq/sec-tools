@@ -371,7 +371,9 @@ bạn trả lời hay cấp quyền cũng vậy. Trạng thái này đọc từ 
 nội bộ của Claude Code: nếu bản sau đổi định dạng thì tool chỉ mất phần này.
 
 `--now` hỏi câu đầu ngay dù đang làm gì. `--always` (ô "While working" trong giao diện)
-tắt hẳn phần này. Tên cửa sổ chỉ được đọc trên máy, không lưu và không gửi cho Claude.
+tắt hẳn phần này. Lúc tool đang chạy, bấm `Ctrl+Alt+Q` ở bất kỳ cửa sổ nào thì câu hỏi
+hiện ngay, không chờ đến lượt, kể cả khi đang làm việc hay đang dùng micro. Câu sau vẫn
+đến theo nhịp bình thường. Tên cửa sổ chỉ được đọc trên máy, không lưu và không gửi cho Claude.
 
 ### Trên màn hình câu hỏi
 

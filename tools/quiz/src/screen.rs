@@ -628,7 +628,7 @@ impl Screen {
     }
 }
 
-fn keymap(conn: &RustConnection) -> Result<Keymap> {
+pub(crate) fn keymap(conn: &RustConnection) -> Result<Keymap> {
     let (first, last) = (conn.setup().min_keycode, conn.setup().max_keycode);
     let map = conn.get_keyboard_mapping(first, last - first + 1)?.reply()?;
     Ok(Keymap { first, per_key: usize::from(map.keysyms_per_keycode), syms: map.keysyms })

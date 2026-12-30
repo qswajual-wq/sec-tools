@@ -10,8 +10,13 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use x11rb::connection::Connection;
 use x11rb::protocol::screensaver::ConnectionExt as _;
-use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, Window};
+use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, GrabMode, ModMask, Window};
+use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
+
+/// The key, with Ctrl and Alt, that brings a question right away.
+const HOTKEY: u32 = 0x71; // q
+pub const HOTKEY_NAME: &str = "Ctrl+Alt+Q";
 
 /// Nobody is at the machine after this long without a key or the mouse.
 const AWAY: Duration = Duration::from_secs(5 * 60);
@@ -184,6 +189,31 @@ impl Desktop {
         let atom = |name: &str| -> Result<u32> { Ok(conn.intern_atom(false, name.as_bytes())?.reply()?.atom) };
         let (active, name) = (atom("_NET_ACTIVE_WINDOW")?, atom("_NET_WM_NAME")?);
         Ok(Desktop { conn, root, active, name })
+    }
+
+    /// Take the hot key for this program in every window. False when another
+    /// program has it.
+    pub fn grab_hotkey(&self) -> Result<bool> {
+        let codes = crate::screen::keymap(&self.conn)?.codes(HOTKEY);
+        let mut any = false;
+        for code in codes {
+            // Caps Lock and Num Lock on or off: the key is the same.
+            for extra in [ModMask::from(0u16), ModMask::LOCK, ModMask::M2, ModMask::LOCK | ModMask::M2] {
+                let mods = ModMask::CONTROL | ModMask::M1 | extra;
+                let mode = GrabMode::ASYNC;
+                any |= self.conn.grab_key(false, self.root, mods, code, mode, mode)?.check().is_ok();
+            }
+        }
+        Ok(any)
+    }
+
+    /// Whether the hot key was pressed since the last call.
+    pub fn hotkey_pressed(&self) -> Result<bool> {
+        let mut pressed = false;
+        while let Some(event) = self.conn.poll_for_event()? {
+            pressed |= matches!(event, Event::KeyPress(_));
+        }
+        Ok(pressed)
     }
 
     /// The window in front and the time since the last key or mouse move.

@@ -1,6 +1,6 @@
 //! When to ask, and what to do around a question.
 
-use crate::activity::{Desktop, Hold, Rules, State};
+use crate::activity::{Desktop, Hold, Rules, State, HOTKEY_NAME};
 use crate::input::Typing;
 use crate::questions::{self, Question};
 use crate::screen::{self, End};
@@ -37,8 +37,15 @@ pub fn start(opts: &QuizOpts, out: &mut dyn Write, stop: &AtomicBool) -> Result<
     writeln!(out, "{} question(s) from {from}, in random order", deck.all.len())?;
 
     let desktop = Desktop::connect()?;
+    if desktop.grab_hotkey()? {
+        writeln!(out, "{HOTKEY_NAME}: a question right away")?;
+    } else {
+        writeln!(out, "{HOTKEY_NAME} is taken by another program: no question on demand")?;
+    }
     let rules = Rules::load()?;
     let mut hold = Hold::default();
+    // The hot key was pressed: ask now, whatever the user is doing.
+    let mut wanted = false;
     let mut typing = Typing::of_user();
     // The first question of --now does not ask what the user is doing.
     let mut any_time = opts.now;
@@ -55,12 +62,16 @@ pub fn start(opts: &QuizOpts, out: &mut dyn Write, stop: &AtomicBool) -> Result<
         let mut pause = LOOK_EVERY.min(due.saturating_duration_since(now));
         if now >= due {
             pause = LOOK_EVERY;
-            let reason = if microphone_in_use() {
+            let reason = if !wanted && microphone_in_use() {
                 "the microphone is in use"
-            } else if !any_time && !opts.always && hold.working(now) {
+            } else if !wanted && !any_time && !opts.always && hold.working(now) {
                 "you are working. It comes when you take a break"
             } else {
-                match screen::ask(&mut || deck.next(), &mut typing, &opts.model, stop)? {
+                wanted = false;
+                let end = screen::ask(&mut || deck.next(), &mut typing, &opts.model, stop)?;
+                // Pressed while the browser of the question was in front.
+                desktop.hotkey_pressed()?;
+                match end {
                     End::Busy => {
                         pause = BUSY_PAUSE;
                         "another program holds the keyboard"
@@ -85,8 +96,10 @@ pub fn start(opts: &QuizOpts, out: &mut dyn Write, stop: &AtomicBool) -> Result<
                 told = Some(reason);
             }
         }
-        if sleep_unless(stop, pause) {
-            break;
+        match wait(stop, &desktop, pause)? {
+            Wake::Stop => break,
+            Wake::Key => (wanted, due) = (true, Instant::now()),
+            Wake::Time => {}
         }
     }
     writeln!(out, "Stopped.")?;
@@ -209,6 +222,30 @@ fn microphone_in_use() -> bool {
     let cards = list(Path::new("/proc/asound"), "card", "");
     let inputs = cards.iter().flat_map(|card| list(card, "pcm", "c")).flat_map(|pcm| list(&pcm, "sub", ""));
     inputs.into_iter().any(|sub| fs::read_to_string(sub.join("status")).is_ok_and(|s| s.contains("RUNNING")))
+}
+
+enum Wake {
+    Time,
+    Key,
+    Stop,
+}
+
+/// Sleep, unless the hot key is pressed or the tool is stopped.
+fn wait(stop: &AtomicBool, desktop: &Desktop, time: Duration) -> Result<Wake> {
+    let end = Instant::now() + time;
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(Wake::Stop);
+        }
+        if desktop.hotkey_pressed()? {
+            return Ok(Wake::Key);
+        }
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(Wake::Time);
+        }
+        thread::sleep(left.min(Duration::from_millis(100)));
+    }
 }
 
 /// Returns true when asked to stop.
