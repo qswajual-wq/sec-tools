@@ -3,6 +3,7 @@
 use ab_glyph::{Font, FontVec, GlyphId, PxScale, ScaleFont};
 use anyhow::{Context, Result};
 use std::collections::HashMap;
+#[cfg(target_os = "linux")]
 use std::process::Command;
 
 pub struct Fonts {
@@ -13,7 +14,7 @@ pub struct Fonts {
 
 impl Fonts {
     pub fn load() -> Result<Fonts> {
-        let font = find("sans:lang=vi").context("no usable font found (is fontconfig installed?)")?;
+        let font = find("sans:lang=vi").context(if cfg!(windows) { "no usable font found in the Windows fonts folder" } else { "no usable font found (is fontconfig installed?)" })?;
         Ok(Fonts { fonts: vec![font], known: HashMap::new() })
     }
 
@@ -72,6 +73,9 @@ impl Fonts {
     }
 }
 
+/// A font through fontconfig: `sans:lang=vi`, or `:charset=1f600` for one
+/// that has that character.
+#[cfg(target_os = "linux")]
 fn find(pattern: &str) -> Option<FontVec> {
     let res = Command::new("fc-match").args(["-f", "%{file}|%{index}", pattern]).output().ok()?;
     let found = String::from_utf8(res.stdout).ok()?;
@@ -79,6 +83,19 @@ fn find(pattern: &str) -> Option<FontVec> {
     // The upper half of the index names a variant of a variable font.
     let index = index.parse::<u32>().ok()? & 0xffff;
     FontVec::try_from_vec_and_index(std::fs::read(file).ok()?, index).ok()
+}
+
+/// Windows has no fontconfig: the fonts every Windows has, by file name.
+#[cfg(windows)]
+fn find(pattern: &str) -> Option<FontVec> {
+    const MAIN: &[&str] = &["segoeui.ttf", "arial.ttf", "tahoma.ttf"];
+    const MORE: &[&str] = &["seguisym.ttf", "seguiemj.ttf", "msyh.ttc", "malgun.ttf", "msgothic.ttc", "nirmala.ttf", "ebrima.ttf"];
+    let dir = std::env::var_os("WINDIR").map_or_else(|| std::path::PathBuf::from(r"C:\Windows"), std::path::PathBuf::from).join("Fonts");
+    let open = |name: &&str| FontVec::try_from_vec_and_index(std::fs::read(dir.join(name)).ok()?, 0).ok();
+    match pattern.strip_prefix(":charset=").and_then(|hex| char::from_u32(u32::from_str_radix(hex, 16).ok()?)) {
+        Some(c) => MAIN.iter().chain(MORE).filter_map(open).find(|f| f.glyph_id(c).0 != 0),
+        None => MAIN.iter().find_map(open),
+    }
 }
 
 /// Pixels as 0xRRGGBB, row by row.

@@ -15,7 +15,7 @@ use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{AtomEnum, ClientMessageEvent, ConnectionExt as _, EventMask, Window};
 use x11rb::rust_connection::RustConnection;
 
-const HOME_PAGE: &str = "https://www.google.com";
+const HOME_PAGE: &str = "https://chatgpt.com";
 /// Tried in this order. Firefox last: it shows pages of its own on a new profile.
 const COMMANDS: &[&str] =
     &["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "brave-browser", "microsoft-edge", "firefox"];

@@ -33,8 +33,26 @@ pub struct Verdict {
     pub feedback: String,
 }
 
-pub fn installed() -> bool {
+/// The `claude` command. On Windows npm installs it as `claude.cmd`, which
+/// cannot take a long prompt with new lines as an argument: then its script
+/// runs with node directly.
+fn command() -> Command {
+    #[cfg(windows)]
+    {
+        let dirs: Vec<_> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+        let has_exe = dirs.iter().any(|d| d.join("claude.exe").is_file());
+        let script = dirs.iter().map(|d| d.join(r"node_modules\@anthropic-ai\claude-code\cli.js")).find(|p| p.is_file());
+        if let (false, Some(script)) = (has_exe, script) {
+            let mut command = Command::new("node");
+            command.arg(script);
+            return command;
+        }
+    }
     Command::new("claude")
+}
+
+pub fn installed() -> bool {
+    command()
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -66,7 +84,7 @@ pub fn grade(question: &Question, answer: &str, attempt: u32, model: &str, stop:
 /// One question to Claude, answered as JSON that follows `schema`. Claude gets
 /// no tools and none of the user's Claude Code settings.
 pub fn ask(system: &str, message: &str, schema: &Value, model: &str, limit: Duration, stop: &AtomicBool) -> Result<Value> {
-    let mut child = Command::new("claude")
+    let mut child = command()
         .args(["-p", "--model", model, "--effort", "low", "--safe-mode", "--strict-mcp-config", "--tools", ""])
         .args(["--no-session-persistence", "--output-format", "json", "--system-prompt", system])
         .args(["--json-schema", &schema.to_string()])
@@ -144,7 +162,7 @@ mod tests {
     #[ignore = "calls the real Claude, needs a login"]
     fn real_claude_judges_answers() {
         let ask = |question: &str, reference: &str, answer: &str| {
-            let question = Question { question: question.into(), answer: reference.into() };
+            let question = Question { question: question.into(), answer: reference.into(), ..Question::default() };
             grade(&question, answer, 1, crate::DEFAULT_MODEL, &AtomicBool::new(false)).unwrap()
         };
         let tcp = |answer: &str| {

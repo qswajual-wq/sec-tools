@@ -49,6 +49,7 @@ fn running(dir: &Path, now: Duration) -> Vec<Session> {
         .filter_map(|path| {
             let saved: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
             // A Claude that was killed leaves its file behind.
+            #[cfg(target_os = "linux")]
             if started(saved["pid"].as_u64()?)? != saved["procStart"].as_str()? {
                 return None;
             }
@@ -63,7 +64,9 @@ fn running(dir: &Path, now: Duration) -> Vec<Session> {
 }
 
 /// When a process started, as the kernel counts it: tells a process from a
-/// later one with the same number.
+/// later one with the same number. Windows: not checked, a file left behind
+/// by a killed Claude counts until Claude Code cleans it up.
+#[cfg(target_os = "linux")]
 fn started(pid: u64) -> Option<String> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     // The name of the program comes in brackets and may hold anything.
@@ -102,6 +105,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn files_of_dead_sessions_are_skipped() {
         let dir = std::env::temp_dir().join(format!("quiz-sessions-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();

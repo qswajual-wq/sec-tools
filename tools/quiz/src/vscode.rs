@@ -28,7 +28,7 @@ fn known(storage: &Path) -> Vec<PathBuf> {
     let mut list: Vec<PathBuf> = entries
         .filter_map(|e| {
             let saved: Value = serde_json::from_slice(&fs::read(e.path().join("workspace.json")).ok()?).ok()?;
-            Some(PathBuf::from(decode(saved["folder"].as_str()?.strip_prefix("file://")?)?))
+            Some(to_path(&decode(saved["folder"].as_str()?.strip_prefix("file://")?)?))
         })
         .collect();
     list.sort();
@@ -42,6 +42,13 @@ fn names(title: &str, folder: &Path) -> bool {
         return false;
     };
     title.strip_suffix(name).is_some_and(|before| before.is_empty() || before.ends_with(" - "))
+}
+
+/// The path of a `file://` URI: `/c:/Users/x` is `c:/Users/x` on Windows.
+fn to_path(path: &str) -> PathBuf {
+    let bytes = path.as_bytes();
+    let drive = cfg!(windows) && bytes.len() >= 3 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && bytes[2] == b':';
+    PathBuf::from(if drive { &path[1..] } else { path })
 }
 
 /// Undo the `%20` of a URI.

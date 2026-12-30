@@ -396,28 +396,50 @@ hiện ngay, không chờ đến lượt, kể cả khi đang làm việc hay đ
 | `F3` | Mở trình duyệt để tra cứu. `F3` lần nữa thì quay lại câu hỏi |
 
 - **Tra cứu**: `F3` mở một trình duyệt riêng (Chrome/Chromium/Brave/Edge, không có thì
-  Firefox), có profile riêng nên đăng nhập được giữ cho lần sau. Chỉ dùng được đúng trình
+  Firefox) vào thẳng ChatGPT, có profile riêng nên đăng nhập được giữ cho lần sau. Chỉ dùng được đúng trình
   duyệt đó: chuyển sang cửa sổ khác là câu hỏi phủ lại ngay. Trình duyệt vẫn mở phía sau,
   `F3` để quay lại; đóng nó rồi `F3` thì mở cái mới. Trả lời xong thì trình duyệt tự đóng.
   Trong trình duyệt chưa gõ câu trả lời được, phải `F3` về màn hình câu hỏi. `F12` vẫn
   thoát được ngay cả khi đang ở trình duyệt.
 - Bộ gõ của máy không vào được màn hình này nên tool tự gõ dấu. Kiểu gõ lúc đầu lấy theo
   ibus-bamboo, không có thì là VNI. Telex có thể làm sai từ tiếng Anh (`server` thành `sever`).
+- Phía trên câu hỏi có tên hệ thống (màu vàng): lấy từ tiêu đề mục `#`, `##`... gần nhất
+  phía trên câu đó trong file. File không có `Q:`/`A:` thì Claude ghi chủ đề cho từng câu.
 - Chỉ cần đúng ý chính tổng quát, không cần giống đáp án hay đủ mọi ý.
 - Sai thì có gợi ý, lần sau rõ hơn lần trước. Sai 3 lần thì hiện đáp án và chuyển sang câu khác.
+- **Câu đã thuộc được nghỉ**: một câu trả lời đúng 3 lần liên tiếp mà không mở trình duyệt
+  (`F3`) thì 1 tuần sau mới hỏi lại. Có mở trình duyệt, hoặc sai đến mức bị hiện đáp án,
+  thì đếm lại từ đầu. Tiến độ lưu ở `~/.local/share/sec-tools/quiz-progress.json` (xoá file
+  này để đếm lại hết). Mọi câu đều đang nghỉ thì vẫn hỏi như thường.
 - **Không bị kẹt**: Claude không chấm được (mất mạng, hết lượt, quá 60 giây) thì hiện
   đáp án và cho mở máy. Tool bị tắt hay lỗi thì màn hình tự mở.
 - Micro đang được dùng (đang họp) hoặc máy đang khóa thì câu hỏi cũng hoãn lại. Micro Bluetooth không nhận ra được.
 
 ### Cần có
 
-- Linux, phiên đăng nhập **X11** (Xorg). Chưa chạy được trên Wayland, Windows, macOS.
+- Linux, phiên đăng nhập **X11** (Xorg), hoặc **Windows** 10/11. Chưa chạy được trên
+  Wayland và macOS.
 - Lệnh `claude` (Claude Code) đã đăng nhập. Mỗi lần chấm là một lần gọi Claude, tính vào
   tài khoản đó; câu hỏi và câu trả lời được gửi đi. Đổi model bằng `--model`.
 - `pdftotext` (`sudo apt install poppler-utils`) nếu dùng PDF.
 
 Đây là công cụ tự ép mình học, **không phải khóa bảo mật**: người biết cách vẫn thoát
 được, ví dụ `Ctrl-Alt-F3` rồi đăng nhập và tắt tool.
+
+### Trên Windows (bản đầu, chưa thử trên máy thật)
+
+- Câu hỏi là một cửa sổ luôn nằm trên cùng, phủ mọi màn hình. Một hook bàn phím giữ hết
+  phím, kể cả `Alt+Tab`, phím Windows, `Alt+F4`. `Ctrl+Alt+Del` và `Win+L` thì Windows
+  không cho giữ, nên luôn thoát được bằng Task Manager.
+- Tự gõ dấu VNI/Telex như trên Linux. Unikey, EVKey không gõ vào được màn hình câu hỏi.
+- `F1`: mật khẩu Windows của tài khoản (tài khoản Microsoft thì là mật khẩu online, không
+  phải mã PIN).
+- `F3` mở Chrome, không có thì Brave, Edge, Firefox, với profile riêng ở
+  `%LOCALAPPDATA%\sec-tools`.
+- Biết đang làm việc hay rảnh, có đang dùng micro không theo cách của Windows. Lịch sử
+  trình duyệt đọc từ profile của Chrome, Edge, Brave, Vivaldi, Opera, Firefox.
+- Lệnh `claude` cài bằng npm (`claude.cmd`) cũng được: tool chạy thẳng script của nó bằng
+  `node`.
 
 ## Tool: auth
 

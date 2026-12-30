@@ -20,6 +20,7 @@ const KEEP: usize = 2000;
 const CHROMIUM_EPOCH: i64 = 11_644_473_600_000_000;
 
 /// Folders that hold one folder per profile, relative to home.
+#[cfg(target_os = "linux")]
 const CHROMIUM_HOMES: &[&str] = &[
     ".config/google-chrome",
     ".config/google-chrome-beta",
@@ -31,7 +32,34 @@ const CHROMIUM_HOMES: &[&str] = &[
     "snap/chromium/common/chromium",
     "snap/brave/current/.config/BraveSoftware/Brave-Browser",
 ];
+#[cfg(target_os = "linux")]
 const FIREFOX_HOMES: &[&str] = &[".mozilla/firefox", "snap/firefox/common/.mozilla/firefox"];
+
+/// Where the browsers keep their profiles: Chromium ones, then Firefox.
+#[cfg(target_os = "linux")]
+fn homes() -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let home = dirs::home_dir().unwrap_or_default();
+    (CHROMIUM_HOMES.iter().map(|h| home.join(h)).collect(), FIREFOX_HOMES.iter().map(|h| home.join(h)).collect())
+}
+
+/// On Windows in `%LOCALAPPDATA%`, Firefox in `%APPDATA%`.
+#[cfg(windows)]
+fn homes() -> (Vec<PathBuf>, Vec<PathBuf>) {
+    const CHROMIUM: &[&str] = &[
+        r"Google\Chrome\User Data",
+        r"Google\Chrome Beta\User Data",
+        r"Chromium\User Data",
+        r"BraveSoftware\Brave-Browser\User Data",
+        r"Microsoft\Edge\User Data",
+        r"Vivaldi\User Data",
+    ];
+    let local = dirs::data_local_dir().unwrap_or_default();
+    let roaming = dirs::data_dir().unwrap_or_default();
+    let mut chromium: Vec<PathBuf> = CHROMIUM.iter().map(|h| local.join(h)).collect();
+    // Opera keeps its one profile in Roaming, with no folder per profile.
+    chromium.push(roaming.join(r"Opera Software"));
+    (chromium, vec![roaming.join(r"Mozilla\Firefox\Profiles")])
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind {
@@ -47,10 +75,10 @@ pub struct History {
 impl History {
     /// The history of every browser profile of this user.
     pub fn find() -> History {
-        let home = dirs::home_dir().unwrap_or_default();
+        let (chromium, firefox) = homes();
         let mut files = Vec::new();
-        for (homes, kind, name) in [(CHROMIUM_HOMES, Kind::Chromium, "History"), (FIREFOX_HOMES, Kind::Firefox, "places.sqlite")] {
-            for dir in homes.iter().map(|h| home.join(h)) {
+        for (homes, kind, name) in [(chromium, Kind::Chromium, "History"), (firefox, Kind::Firefox, "places.sqlite")] {
+            for dir in homes {
                 let profiles = fs::read_dir(&dir).into_iter().flatten().flatten();
                 files.extend(profiles.map(|p| p.path().join(name)).filter(|f| f.is_file()).map(|f| (f, kind)));
             }

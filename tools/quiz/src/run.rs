@@ -1,12 +1,14 @@
 //! When to ask, and what to do around a question.
 
-use crate::activity::{Desktop, Hold, Rules, State, HOTKEY_NAME};
+use crate::activity::{Hold, Rules, State, HOTKEY_NAME};
+use crate::desktop::{self, Desktop};
 use crate::input::Typing;
+use crate::progress::{self, Outcome, Progress};
 use crate::questions::{self, Question};
-use crate::screen::{self, End};
+use crate::round::{End, Source};
+use crate::screen;
 use crate::{claude, QuizOpts};
 use anyhow::{bail, Result};
-use std::fs;
 use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,14 +29,18 @@ pub fn start(opts: &QuizOpts, out: &mut dyn Write, stop: &AtomicBool) -> Result<
         bail!("the shortest time between questions is longer than the longest");
     }
     // Everything a question needs is tried now, not when the screen is locked.
-    need_x11()?;
+    desktop::check_session()?;
     screen::probe()?;
     if !claude::installed() {
         bail!("the claude command (Claude Code) is needed to check answers, but it does not run here");
     }
-    let mut deck = Deck::new(questions::load(opts.file.as_deref(), &opts.model, out, stop)?);
+    let mut deck = Deck::new(questions::load(opts.file.as_deref(), &opts.model, out, stop)?, Progress::load());
     let from = opts.file.as_ref().map_or("the built-in set".to_string(), |f| f.display().to_string());
     writeln!(out, "{} question(s) from {from}, in random order", deck.all.len())?;
+    match deck.progress.resting_count(&deck.all, progress::now()) {
+        0 => {}
+        n => writeln!(out, "{n} of them rest, answered right {} times in a row", progress::IN_A_ROW)?,
+    }
 
     let desktop = Desktop::connect()?;
     if desktop.grab_hotkey()? {
@@ -62,13 +68,16 @@ pub fn start(opts: &QuizOpts, out: &mut dyn Write, stop: &AtomicBool) -> Result<
         let mut pause = LOOK_EVERY.min(due.saturating_duration_since(now));
         if now >= due {
             pause = LOOK_EVERY;
-            let reason = if !wanted && microphone_in_use() {
+            let reason = if !wanted && desktop::microphone_in_use() {
                 "the microphone is in use"
             } else if !wanted && !any_time && !opts.always && hold.working(now) {
                 "you are working. It comes when you take a break"
             } else {
                 wanted = false;
-                let end = screen::ask(&mut || deck.next(), &mut typing, &opts.model, stop)?;
+                let end = screen::ask(&mut deck, &mut typing, &opts.model, stop)?;
+                for question in deck.rested.drain(..) {
+                    writeln!(out, "Rests for a week: {question}")?;
+                }
                 // Pressed while the browser of the question was in front.
                 desktop.hotkey_pressed()?;
                 match end {
@@ -116,7 +125,7 @@ fn announce(opts: &QuizOpts, out: &mut dyn Write) -> Result<Duration> {
 
 /// Show live what each window in front counts as.
 pub fn activity(out: &mut dyn Write, stop: &AtomicBool) -> Result<()> {
-    need_x11()?;
+    desktop::check_session()?;
     let (desktop, rules) = (Desktop::connect()?, Rules::load()?);
     writeln!(out, "Switch to other windows, then come back here to see what each one counts as.")?;
     if let Some(file) = Rules::file() {
@@ -155,16 +164,13 @@ pub fn activity(out: &mut dyn Write, stop: &AtomicBool) -> Result<()> {
     }
 }
 
-fn need_x11() -> Result<()> {
-    if std::env::var("XDG_SESSION_TYPE").is_ok_and(|t| t == "wayland") {
-        bail!("quiz cannot hold the keyboard on Wayland; choose an Xorg session on the login screen");
-    }
-    Ok(())
-}
 
 pub fn check(file: Option<&Path>, model: &str, out: &mut dyn Write, stop: &AtomicBool) -> Result<()> {
     let list = questions::load(file, model, out, stop)?;
     for (i, q) in list.iter().enumerate() {
+        if !q.topic.is_empty() && (i == 0 || list[i - 1].topic != q.topic) {
+            writeln!(out, "\n## {}\n", q.topic)?;
+        }
         let answer = if q.answer.is_empty() { "(none in the file)" } else { &q.answer };
         writeln!(out, "{}. {}\n   -> {}", i + 1, q.question.replace('\n', "\n   "), answer.replace('\n', "\n      "))?;
     }
@@ -177,16 +183,28 @@ struct Deck {
     all: Vec<Question>,
     left: Vec<usize>,
     last: Option<usize>,
+    progress: Progress,
+    /// Questions that began to rest, to be told.
+    rested: Vec<String>,
 }
 
 impl Deck {
-    fn new(all: Vec<Question>) -> Deck {
-        Deck { all, left: Vec::new(), last: None }
+    fn new(all: Vec<Question>, progress: Progress) -> Deck {
+        Deck { all, left: Vec::new(), last: None, progress, rested: Vec::new() }
     }
+}
 
+impl Source for Deck {
     fn next(&mut self) -> Question {
+        let now = progress::now();
+        let resting = |i: &usize| self.progress.resting(&self.all[*i], now);
+        self.left.retain(|i| !resting(i));
         if self.left.is_empty() {
-            self.left = (0..self.all.len()).collect();
+            self.left = (0..self.all.len()).filter(|i| !resting(i)).collect();
+            // All of them rest: better one more time than no question.
+            if self.left.is_empty() {
+                self.left = (0..self.all.len()).collect();
+            }
             // Not the same one twice in a row, unless it is the only one.
             if self.left.len() > 1 {
                 self.left.retain(|i| Some(*i) != self.last);
@@ -195,6 +213,14 @@ impl Deck {
         let at = self.left.swap_remove(random_below(self.left.len() as u64) as usize);
         self.last = Some(at);
         self.all[at].clone()
+    }
+
+    fn record(&mut self, question: &Question, outcome: Outcome) -> String {
+        let (note, rests) = self.progress.record(question, outcome, progress::now());
+        if rests {
+            self.rested.push(question.question.chars().take(80).collect());
+        }
+        note
     }
 }
 
@@ -212,19 +238,6 @@ fn minutes(time: Duration) -> String {
         s @ 0..=89 => format!("{s} seconds"),
         s => format!("{} minutes", (s + 30) / 60),
     }
-}
-
-/// Someone is likely in a call. ALSA knows it for every sound system, but not
-/// for Bluetooth microphones.
-fn microphone_in_use() -> bool {
-    let list = |dir: &Path, start: &str, end: &str| -> Vec<_> {
-        let entries = fs::read_dir(dir).into_iter().flatten().flatten();
-        let named = entries.filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(start) && n.ends_with(end)));
-        named.map(|e| e.path()).collect()
-    };
-    let cards = list(Path::new("/proc/asound"), "card", "");
-    let inputs = cards.iter().flat_map(|card| list(card, "pcm", "c")).flat_map(|pcm| list(&pcm, "sub", ""));
-    inputs.into_iter().any(|sub| fs::read_to_string(sub.join("status")).is_ok_and(|s| s.contains("RUNNING")))
 }
 
 enum Wake {
@@ -272,15 +285,33 @@ mod tests {
 
     #[test]
     fn every_question_comes_before_any_repeats() {
-        let all: Vec<_> = (0..5).map(|i| Question { question: i.to_string(), answer: String::new() }).collect();
-        let mut deck = Deck::new(all);
+        let all: Vec<_> = (0..5).map(|i| Question { question: i.to_string(), answer: String::new(), ..Question::default() }).collect();
+        let mut deck = Deck::new(all, Progress::in_memory());
         let mut first: Vec<_> = (0..5).map(|_| deck.next().question).collect();
         let last = first[4].clone();
         first.sort();
         assert_eq!(first, ["0", "1", "2", "3", "4"]);
         assert_ne!(deck.next().question, last);
-        let mut one = Deck::new(vec![Question { question: "x".into(), answer: String::new() }]);
+        let mut one = Deck::new(vec![Question { question: "x".into(), answer: String::new(), ..Question::default() }], Progress::in_memory());
         assert_eq!((one.next().question, one.next().question), ("x".to_string(), "x".to_string()));
+    }
+
+    #[test]
+    fn resting_questions_are_not_asked_until_all_rest() {
+        let q = |s: &str| Question { question: s.into(), answer: String::new(), ..Question::default() };
+        let mut deck = Deck::new(vec![q("a"), q("b")], Progress::in_memory());
+        for _ in 0..progress::IN_A_ROW {
+            deck.record(&q("a"), Outcome::Known);
+        }
+        assert_eq!(deck.rested, ["a"]);
+        assert!((0..6).all(|_| deck.next().question == "b"));
+        for _ in 0..progress::IN_A_ROW {
+            deck.record(&q("b"), Outcome::Known);
+        }
+        let mut seen: Vec<_> = (0..20).map(|_| deck.next().question).collect();
+        seen.sort();
+        seen.dedup();
+        assert_eq!(seen, ["a", "b"], "all rest: asked anyway");
     }
 
     #[test]

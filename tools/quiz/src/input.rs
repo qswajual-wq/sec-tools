@@ -27,17 +27,25 @@ pub enum Key {
     Clear,
 }
 
+#[cfg(target_os = "linux")]
 /// The key symbol of F3.
 pub const F3: u32 = 0xffc0;
+#[cfg(target_os = "linux")]
 /// The key symbol of F12.
 pub const F12: u32 = 0xffc9;
 
+#[cfg(target_os = "linux")]
 const SHIFT: u16 = 1;
+#[cfg(target_os = "linux")]
 const CAPS: u16 = 2;
+#[cfg(target_os = "linux")]
 const CTRL: u16 = 4;
+#[cfg(target_os = "linux")]
 const ALT: u16 = 8;
+#[cfg(target_os = "linux")]
 const NUM: u16 = 16;
 
+#[cfg(target_os = "linux")]
 /// The keyboard map: `per_key` symbols for every key code from `first` on.
 pub struct Keymap {
     pub first: u8,
@@ -45,6 +53,7 @@ pub struct Keymap {
     pub syms: Vec<u32>,
 }
 
+#[cfg(target_os = "linux")]
 impl Keymap {
     /// The key codes that give this symbol.
     pub fn codes(&self, sym: u32) -> Vec<u8> {
@@ -100,6 +109,7 @@ impl Keymap {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn to_char(sym: u32) -> Option<char> {
     match sym {
         0x20..=0x7e | 0xa0..=0xff => char::from_u32(sym),
@@ -430,6 +440,7 @@ mod tests {
         assert_eq!((line.text().as_str(), line.typing()), ("việt test", Typing::Off));
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn keys_follow_shift_caps_and_num_lock() {
         // Codes 8..: a, 1, keypad 1, Return, u.
@@ -446,6 +457,7 @@ mod tests {
         assert_eq!((map.key(7, 0), map.key(200, 0)), (None, None));
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn f3_is_found_on_its_keys() {
         let map = Keymap { first: 8, per_key: 2, syms: vec![0x61, 0x41, F3, 0, 0xff0d, 0, 0, F3] };
