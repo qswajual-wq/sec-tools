@@ -392,7 +392,8 @@ hiện ngay, không chờ đến lượt, kể cả khi đang làm việc hay đ
   Firefox), có profile riêng nên đăng nhập được giữ cho lần sau. Chỉ dùng được đúng trình
   duyệt đó: chuyển sang cửa sổ khác là câu hỏi phủ lại ngay. Trình duyệt vẫn mở phía sau,
   `F3` để quay lại; đóng nó rồi `F3` thì mở cái mới. Trả lời xong thì trình duyệt tự đóng.
-  Trong trình duyệt chưa gõ câu trả lời được, phải `F3` về màn hình câu hỏi.
+  Trong trình duyệt chưa gõ câu trả lời được, phải `F3` về màn hình câu hỏi. `F12` vẫn
+  thoát được ngay cả khi đang ở trình duyệt.
 - Bộ gõ của máy không vào được màn hình này nên tool tự gõ dấu. Kiểu gõ lúc đầu lấy theo
   ibus-bamboo, không có thì là VNI. Telex có thể làm sai từ tiếng Anh (`server` thành `sever`).
 - Chỉ cần đúng ý chính tổng quát, không cần giống đáp án hay đủ mọi ý.

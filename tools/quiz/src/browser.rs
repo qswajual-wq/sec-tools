@@ -46,8 +46,6 @@ pub struct Browser {
     /// and later ones of other apps.
     others: HashSet<Window>,
     windows: Vec<Window>,
-    /// What the window manager put around each of them, on the root window.
-    frames: Vec<Window>,
     /// The browser window used last, which comes back to the front.
     front: Option<Window>,
     brought: Option<Instant>,
@@ -74,7 +72,6 @@ impl Browser {
             child: None,
             others: HashSet::new(),
             windows: Vec::new(),
-            frames: Vec::new(),
             front: None,
             brought: None,
             opened: Instant::now(),
@@ -115,7 +112,6 @@ impl Browser {
             }
         }
         self.windows = windows;
-        self.frames = self.windows.iter().filter_map(|w| self.frame(*w)).collect();
         if self.front.is_some_and(|f| !self.windows.contains(&f)) {
             self.front = None;
         }
@@ -124,10 +120,6 @@ impl Browser {
 
     pub fn has_windows(&self) -> bool {
         !self.windows.is_empty()
-    }
-
-    pub fn frames(&self) -> &[Window] {
-        &self.frames
     }
 
     /// The window in front is one of the browser's.
@@ -161,17 +153,6 @@ impl Browser {
         let class = self.conn.get_property(false, window, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256);
         let class = class.ok().and_then(|c| c.reply().ok()).map(|r| String::from_utf8_lossy(&r.value).to_lowercase());
         class.is_some_and(|class| BROWSERS.iter().any(|name| class.contains(name)))
-    }
-
-    /// The window on the root that holds this one: the frame of the window manager.
-    fn frame(&self, mut window: Window) -> Option<Window> {
-        loop {
-            let tree = self.conn.query_tree(window).ok()?.reply().ok()?;
-            if tree.parent == self.root || tree.parent == x11rb::NONE {
-                return Some(window);
-            }
-            window = tree.parent;
-        }
     }
 
     /// Big, so that it covers what is behind it. The user may make it smaller.

@@ -17,7 +17,7 @@ use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::xproto::{
     ChangeWindowAttributesAux, ConfigureWindowAux, ConnectionExt as _, CreateGCAux, CreateWindowAux, EventMask, GrabMode,
-    GrabStatus, ImageFormat, ImageOrder, MapState, ModMask, StackMode, Window, WindowClass,
+    GrabStatus, ImageFormat, ImageOrder, ModMask, StackMode, Window, WindowClass,
 };
 use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
@@ -104,16 +104,19 @@ pub fn ask(next: &mut dyn FnMut() -> Question, typing: &mut Typing, model: &str,
         let browsing = matches!(view, View::Browser { .. });
         while let Some(event) = screen.conn.poll_for_event()? {
             match event {
-                // While the browser is open only F3 comes here: back to the question.
-                Event::KeyPress(press) if browsing => {
-                    if screen.keymap.key(press.detail, press.state.into()) == Some(Key::F3) {
+                // While the browser is open only F3, back to the question, and
+                // F12 come here: the way out never depends on the browser.
+                Event::KeyPress(press) if browsing => match screen.keymap.key(press.detail, press.state.into()) {
+                    Some(Key::F3) => {
                         if !screen.take_back()? {
                             return Ok(End::Busy);
                         }
                         view = View::Question;
                         dirty = true;
                     }
-                }
+                    Some(Key::F12) => return Ok(End::Skipped),
+                    _ => {}
+                },
                 Event::KeyPress(press) => {
                     if let Some(key) = screen.keymap.key(press.detail, press.state.into()) {
                         if let Some(end) = round.on_key(key, next) {
@@ -186,7 +189,6 @@ fn look_after(browser: &mut Browser, view: View, screen: &mut Screen, round: &mu
             round.browser_note.clear();
             screen.release()?;
             browser.bring()?;
-            screen.restack(browser.frames())?;
             Ok(View::Browser { since: Instant::now(), seen: false })
         }
         View::Opening if browser.opened.elapsed() >= BROWSER_START => {
@@ -205,7 +207,7 @@ fn look_after(browser: &mut Browser, view: View, screen: &mut Screen, round: &mu
                 round.browser_note = "Only the browser can be used while a question is on the screen.".into();
                 return Ok(View::Question);
             }
-            if !screen.restack(browser.frames())? || !in_front {
+            if !in_front {
                 browser.bring()?;
             }
             Ok(View::Browser { since, seen: seen || in_front })
@@ -522,13 +524,20 @@ impl Screen {
         Ok(true)
     }
 
-    /// Let the keyboard and the mouse go to the browser. F3 still comes here.
+    /// Hide the question and let the keyboard and the mouse go to the
+    /// browser. F3 and F12 still come here.
+    ///
+    /// Hidden, not kept under the browser: GNOME shows a window that covers
+    /// the whole screen without its compositor, and then nothing over it is
+    /// drawn. The question stayed on the screen while the keys went to the
+    /// browser behind it.
     fn release(&mut self) -> Result<()> {
         self.conn.ungrab_keyboard(CURRENT_TIME)?;
         self.conn.ungrab_pointer(CURRENT_TIME)?;
         self.grabbed = false;
+        self.conn.unmap_window(self.window)?;
         let mode = GrabMode::ASYNC;
-        for code in self.keymap.codes(input::F3) {
+        for code in self.browser_keys() {
             // Another program may have F3 for itself: then switching to any
             // other window, or closing the browser, brings the question back.
             let _ = self.conn.grab_key(false, self.root, ModMask::ANY, code, mode, mode)?.check();
@@ -540,42 +549,19 @@ impl Screen {
     /// The question again over everything, with keyboard and mouse. False
     /// when another program keeps them.
     fn take_back(&mut self) -> Result<bool> {
-        for code in self.keymap.codes(input::F3) {
+        for code in self.browser_keys() {
             self.conn.ungrab_key(code, self.root, ModMask::ANY)?;
         }
+        self.conn.map_window(self.window)?;
         self.raise()?;
         self.grab_wait()
     }
 
-    /// Keep the browser over the question and everything else under it.
-    /// Returns false when the browser is not over all other windows.
-    fn restack(&self, frames: &[Window]) -> Result<bool> {
-        let children = self.conn.query_tree(self.root)?.reply()?.children;
-        let Some(top_browser) = children.iter().rposition(|w| frames.contains(w)) else { return Ok(false) };
-        let Some(cover) = children.iter().position(|w| *w == self.window) else { return Ok(false) };
-        // The highest window of another app; menus and tips do not count.
-        let mut top_other = None;
-        for (i, window) in children.iter().enumerate().rev() {
-            if *window == self.window || frames.contains(window) {
-                continue;
-            }
-            let Ok(look) = self.conn.get_window_attributes(*window)?.reply() else { continue };
-            if look.map_state == MapState::VIEWABLE && !look.override_redirect {
-                top_other = Some(i);
-                break;
-            }
-        }
-        let on_top = top_other.is_none_or(|other| other < top_browser);
-        // Right over that window, which hides it; else right under the browser.
-        let (place, mode, fits) = match top_other {
-            Some(other) if on_top => (children[other], StackMode::ABOVE, cover == other + 1),
-            _ => (children[top_browser], StackMode::BELOW, cover + 1 == top_browser),
-        };
-        if !fits {
-            self.conn.configure_window(self.window, &ConfigureWindowAux::new().sibling(place).stack_mode(mode))?;
-            self.conn.flush()?;
-        }
-        Ok(on_top)
+    /// The keys that work while the browser is in front.
+    fn browser_keys(&self) -> Vec<u8> {
+        let mut codes = self.keymap.codes(input::F3);
+        codes.extend(self.keymap.codes(input::F12));
+        codes
     }
 
     fn grab(&self) -> Result<bool> {

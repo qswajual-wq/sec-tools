@@ -29,6 +29,8 @@ pub enum Key {
 
 /// The key symbol of F3.
 pub const F3: u32 = 0xffc0;
+/// The key symbol of F12.
+pub const F12: u32 = 0xffc9;
 
 const SHIFT: u16 = 1;
 const CAPS: u16 = 2;
@@ -76,7 +78,7 @@ impl Keymap {
             0xffbe => return Some(Key::F1),
             0xffbf => return Some(Key::F2),
             F3 => return Some(Key::F3),
-            0xffc9 => return Some(Key::F12),
+            F12 => return Some(Key::F12),
             _ => {}
         }
         let c = to_char(sym)?;
