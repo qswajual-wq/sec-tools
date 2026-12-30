@@ -137,6 +137,9 @@ pub fn activity(out: &mut dyn Write, stop: &AtomicBool) -> Result<()> {
                 Some(f) => writeln!(out, "{state:<8} {}: {}", f.app, f.title.chars().filter(|c| !c.is_control()).take(80).collect::<String>())?,
                 None => writeln!(out, "{state:<8} (no window)")?,
             }
+            if let Some(host) = seen.1.as_ref().and_then(|f| f.host.as_ref()) {
+                writeln!(out, "         on {host}")?;
+            }
             for folder in seen.1.iter().flat_map(|f| &f.folders) {
                 writeln!(out, "         in {}", folder.display())?;
             }

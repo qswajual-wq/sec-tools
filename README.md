@@ -344,10 +344,16 @@ sổ đang ở phía trước và lần cuối bạn chạm phím, chuột:
 
 | Tình trạng | Được coi là |
 |---|---|
-| Trình duyệt đang mở YouTube, Facebook, TikTok, Netflix, Shopee, VnExpress...; app như VLC, Spotify, Steam; hoặc chỉ có desktop | Rảnh, hỏi sau khi kéo dài 2 phút |
+| Trình duyệt đang mở trang có domain chứa `github`, `hasura`, `grafana`, `fastboy` hoặc `linear` | Đang làm việc |
+| Trình duyệt đang mở mọi trang khác; app như VLC, Spotify, Steam; hoặc chỉ có desktop | Rảnh, hỏi sau khi kéo dài 2 phút |
 | Claude Code đã chạy 1 phút trong repo đang mở ở VS Code (hoặc trong terminal), và bạn không chạm phím, chuột 1 phút | Đang đợi Claude, hỏi luôn |
 | Không chạm phím, chuột 5 phút | Rời máy, hỏi luôn (quay lại là gặp câu hỏi) |
-| Mọi thứ khác, kể cả app và trang web lạ | Đang làm việc |
+| Mọi app khác, kể cả app lạ | Đang làm việc |
+
+Tiêu đề tab nhiều khi không có tên trang (`Portal`, `D2-2269 ...` của Linear), nên tool
+tìm tiêu đề đó trong lịch sử của trình duyệt (Chrome, Chromium, Brave, Edge, Firefox) để
+biết domain. Lịch sử chỉ được đọc trên máy. Trang vừa mở chưa kịp vào lịch sử (khoảng 10
+giây) thì xét theo chữ trong tiêu đề.
 
 Xem từng cửa sổ được tính là gì bằng `sec-tools quiz activity`: chạy rồi chuyển qua lại
 giữa các cửa sổ. Sửa bằng file `~/.config/sec-tools/quiz-activity`, dòng trên được xét
@@ -357,7 +363,8 @@ trước, chạy lại `start` để áp dụng:
 # VS Code đang mở repo trong thư mục nào
 work: ~/Workspace/Work
 free: ~/Workspace/Learn
-# từ có trong tên app hoặc tiêu đề
+# từ có trong tên app, tiêu đề hoặc domain của trang
+work: docs.rs
 work: khoá học
 free: discord
 ```

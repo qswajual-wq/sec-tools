@@ -18,6 +18,8 @@ mod browser;
 #[cfg(target_os = "linux")]
 mod claude;
 #[cfg(target_os = "linux")]
+mod history;
+#[cfg(target_os = "linux")]
 mod input;
 #[cfg(target_os = "linux")]
 mod password;

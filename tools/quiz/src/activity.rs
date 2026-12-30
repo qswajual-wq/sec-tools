@@ -3,8 +3,10 @@
 //!
 //! What is not known counts as work, so that a question never cuts into it.
 
+use crate::history::History;
 use crate::{sessions, vscode};
 use anyhow::{Context, Result};
+use std::cell::RefCell;
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -30,18 +32,17 @@ pub const BROWSERS: &[&str] =
     &["chrom", "firefox", "brave", "edge", "opera", "vivaldi", "librewolf", "zen", "epiphany"];
 /// Parts of the names of apps that are not for work.
 const FREE_APPS: &[&str] = &["vlc", "mpv", "totem", "celluloid", "spotify", "rhythmbox", "steam", "lutris", "heroic"];
-/// How sites that are not for work call themselves in the title of a tab.
-const FREE_SITES: &[&str] = &[
-    "youtube", "youtube music", "facebook", "messenger", "instagram", "instagram photos and videos", "tiktok", "threads",
-    "x", "twitter", "reddit", "netflix", "twitch", "spotify", "pinterest", "9gag", "bilibili", "zing mp3", "fpt play",
-    "vieon", "shopee", "shopee việt nam", "lazada", "vnexpress", "báo vnexpress",
-];
+/// In a browser only these sites are work, all others free time: a part of
+/// the site's domain, or of the title while the domain is not known.
+const WORK_SITES: &[&str] = &["github", "hasura", "grafana", "fastboy", "linear"];
 
 /// The window in front.
 #[derive(Debug, Default, PartialEq, Clone)]
 pub struct Front {
     pub app: String,
     pub title: String,
+    /// In a browser: the domain of the page, when its history knows it.
+    pub host: Option<String>,
     /// In VS Code: the folder that is open. More than one when several have
     /// the name in the title and nothing tells which one it is.
     pub folders: Vec<PathBuf>,
@@ -73,9 +74,9 @@ enum Rule {
 }
 
 impl Rule {
-    fn fits(&self, app: &str, title: &str, folders: &[PathBuf]) -> bool {
+    fn fits(&self, app: &str, title: &str, host: &str, folders: &[PathBuf]) -> bool {
         match self {
-            Rule::Word(word) => app.contains(word) || title.contains(word),
+            Rule::Word(word) => app.contains(word) || title.contains(word) || host.contains(word),
             // All of them: a name used both here and elsewhere decides nothing.
             Rule::Folder(root) => !folders.is_empty() && folders.iter().all(|f| f.starts_with(root)),
         }
@@ -128,31 +129,21 @@ impl Rules {
             return State::Waiting;
         }
         let (app, title) = (front.app.to_lowercase(), front.title.to_lowercase());
-        if let Some((state, _)) = self.list.iter().find(|(_, rule)| rule.fits(&app, &title, &front.folders)) {
+        let host = front.host.as_deref().unwrap_or_default();
+        if let Some((state, _)) = self.list.iter().find(|(_, rule)| rule.fits(&app, &title, host, &front.folders)) {
             return *state;
         }
         let has = |list: &[&str]| list.iter().any(|name| app.contains(name));
-        // Only a browser names a site in its title: a project called
-        // "facebook" in an editor is work.
-        if has(FREE_APPS) || (has(BROWSERS) && on_free_site(&title)) {
+        if has(BROWSERS) {
+            // The domain when it is known: a YouTube video about GitHub is free time.
+            let site = front.host.as_deref().unwrap_or(&title);
+            return if WORK_SITES.iter().any(|w| site.contains(w)) { State::Working } else { State::Free };
+        }
+        if has(FREE_APPS) {
             return State::Free;
         }
         State::Working
     }
-}
-
-/// A site puts its name in a part of its own: `(2) Some video - YouTube - Chromium`.
-/// `YouTube API reference - Google for Developers` is another site.
-fn on_free_site(title: &str) -> bool {
-    let title = [" — ", " – ", " | ", " / ", " • ", " : "].iter().fold(title.to_string(), |t, sep| t.replace(sep, " - "));
-    title.split(" - ").any(|part| {
-        // The number of unread messages.
-        let part = match part.trim().split_once(") ") {
-            Some((count, rest)) if count.starts_with('(') => rest,
-            _ => part.trim(),
-        };
-        FREE_SITES.contains(&part) || part.starts_with("r/")
-    })
 }
 
 /// Remembers how long work has been over.
@@ -180,6 +171,7 @@ pub struct Desktop {
     root: Window,
     active: u32,
     name: u32,
+    history: RefCell<History>,
 }
 
 impl Desktop {
@@ -188,7 +180,7 @@ impl Desktop {
         let root = conn.setup().roots[number].root;
         let atom = |name: &str| -> Result<u32> { Ok(conn.intern_atom(false, name.as_bytes())?.reply()?.atom) };
         let (active, name) = (atom("_NET_ACTIVE_WINDOW")?, atom("_NET_WM_NAME")?);
-        Ok(Desktop { conn, root, active, name })
+        Ok(Desktop { conn, root, active, name, history: RefCell::new(History::find()) })
     }
 
     /// Take the hot key for this program in every window. False when another
@@ -233,7 +225,9 @@ impl Desktop {
         }
         let folders = if vscode::is(&app) { vscode::folders(&title) } else { Vec::new() };
         let claude = sessions::busy(&app, &folders, WAITING);
-        Ok((Some(Front { app, title, folders, claude }), idle))
+        let lower = app.to_lowercase();
+        let host = if BROWSERS.iter().any(|b| lower.contains(b)) { self.history.borrow_mut().host(&title) } else { None };
+        Ok((Some(Front { app, title, host, folders, claude }), idle))
     }
 
     /// A text property; empty when the window has none or was just closed.
@@ -252,28 +246,37 @@ mod tests {
         Rules::parse(rules).unwrap().judge(Some(&front), Duration::ZERO)
     }
 
+    fn browse(host: &str, title: &str) -> State {
+        let front = Front { app: "Chromium".into(), title: title.into(), host: Some(host.into()), ..Front::default() };
+        Rules::default().judge(Some(&front), Duration::ZERO)
+    }
+
     #[test]
     fn free_time_is_told_from_work() {
         for title in [
             "(3) Lofi hip hop - YouTube - Chromium",
             "YouTube — Mozilla Firefox",
-            "(2) Facebook - Google Chrome",
-            "Home / X - Chromium",
-            "What is new in 2026 : r/rust - Chromium",
-            "Nguyễn (@abc) • Instagram photos and videos - Chromium",
+            "Some unknown site - Chromium",
+            "New Tab - Google Chrome",
         ] {
             assert_eq!(judge("", "Chromium", title), State::Free, "{title}");
         }
         for (app, title) in [
             ("com.microsoft.VSCode", "youtube.rs - facebook - Visual Studio Code"),
             ("Gnome-terminal", "YouTube"),
-            ("Chromium", "YouTube Data API reference - Google for Developers - Chromium"),
             ("Chromium", "Pull request #12 - GitHub - Chromium"),
+            ("Chromium", "Explore - dev-loki - Grafana - Chromium"),
+            ("Chromium", "Fastboy CRM - Chromium"),
             ("SomethingNew", "unknown"),
         ] {
             assert_eq!(judge("", app, title), State::Working, "{app}: {title}");
         }
         assert_eq!(judge("", "vlc", "film.mkv"), State::Free);
+        // The domain decides when the history knows it.
+        assert_eq!(browse("feat-d2-2235.fastboy-portal.pages.dev", "Staff | Portal - Chromium"), State::Working);
+        assert_eq!(browse("linear.app", "D2-2269 Merge users - Chromium"), State::Working);
+        assert_eq!(browse("github.com", "FastboyMarketing/gift-card-backend - Chromium"), State::Working);
+        assert_eq!(browse("www.youtube.com", "GitHub Actions in 10 minutes - YouTube - Chromium"), State::Free);
         assert_eq!(Rules::default().judge(None, Duration::ZERO), State::Free);
         assert_eq!(Rules::default().judge(None, AWAY), State::Away);
     }
@@ -284,6 +287,8 @@ mod tests {
         assert_eq!(judge(rules, "Chromium", "Khoá học Rust - YouTube - Chromium"), State::Working);
         assert_eq!(judge(rules, "Chromium", "Đọc truyện tranh - Chromium"), State::Free);
         assert_eq!(judge(rules, "discord", "#general"), State::Free);
+        let front = Front { app: "Chromium".into(), title: "Docs".into(), host: Some("docs.rs".into()), ..Front::default() };
+        assert_eq!(Rules::parse("work: docs.rs").unwrap().judge(Some(&front), Duration::ZERO), State::Working);
         assert!(Rules::parse("fun: x").is_err() && Rules::parse("free:").is_err());
     }
 
