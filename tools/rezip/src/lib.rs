@@ -72,7 +72,8 @@ struct Image {
 /// What happened to one item.
 enum Done {
     Written(PathBuf),
-    Skipped,
+    /// Why it was left alone.
+    Skipped(String),
 }
 
 /// Convert everything in `opts.inputs`. An item that cannot be converted does
@@ -83,7 +84,7 @@ pub fn run_rezip(opts: &RezipOpts, out: &mut dyn Write, stop: &AtomicBool) -> Re
     if items.is_empty() {
         bail!("no .zip files and no folders found");
     }
-    let (mut written, mut skipped, mut failed) = (Vec::new(), 0, 0);
+    let (mut written, mut skipped, mut failed) = (Vec::new(), Vec::new(), Vec::new());
     let mut taken = HashSet::new();
     for item in &items {
         if stop.load(AtomicOrdering::Relaxed) {
@@ -91,24 +92,39 @@ pub fn run_rezip(opts: &RezipOpts, out: &mut dyn Write, stop: &AtomicBool) -> Re
         }
         match convert(item, opts, &mut taken, out, stop) {
             Ok(Done::Written(dest)) => written.push(dest),
-            Ok(Done::Skipped) => skipped += 1,
+            Ok(Done::Skipped(why)) => {
+                writeln!(out, "    skipped: {why}")?;
+                skipped.push((item.path(), why));
+            }
             Err(e) if stop.load(AtomicOrdering::Relaxed) => return Err(e),
             Err(e) => {
-                writeln!(out, "    FAILED: {e:#}")?;
-                failed += 1;
+                let why = format!("{e:#}");
+                writeln!(out, "    FAILED: {why}")?;
+                failed.push((item.path(), why));
             }
         }
     }
     writeln!(
         out,
-        "\n{} item(s) -> {} zip(s) in {}, {skipped} skipped, {failed} failed{}",
+        "\n{} item(s) -> {} zip(s) in {}, {} skipped, {} failed{}",
         items.len(),
         written.len(),
         opts.out.display(),
+        skipped.len(),
+        failed.len(),
         if opts.dry_run { "  [dry run, nothing written]" } else { "" }
     )?;
-    if failed > 0 {
-        bail!("{failed} item(s) could not be converted, see FAILED above");
+    // Again at the end: in a long run the lines above have scrolled away.
+    for (title, list) in [("Skipped", &skipped), ("FAILED", &failed)] {
+        if !list.is_empty() {
+            writeln!(out, "\n{title} ({}):", list.len())?;
+        }
+        for (path, why) in list {
+            writeln!(out, "  {}\n      {why}", path.display())?;
+        }
+    }
+    if !failed.is_empty() {
+        bail!("{} item(s) could not be converted, see the FAILED list above", failed.len());
     }
     Ok(written)
 }
@@ -176,8 +192,7 @@ fn convert(
     }
     let left_out = if others > 0 { format!(", {others} other file(s) left out") } else { String::new() };
     if images.is_empty() {
-        writeln!(out, "    skipped: no images{left_out}")?;
-        return Ok(Done::Skipped);
+        return Ok(Done::Skipped(format!("no images{left_out}")));
     }
     images.sort_by(|a, b| natural_cmp(&a.path, &b.path));
     let (names, renamed) = flat_names(&images)?;
@@ -187,8 +202,7 @@ fn convert(
         bail!("another zip or folder is also named {name}; rename one of them and run again");
     }
     if dest.exists() {
-        writeln!(out, "    skipped: {} already exists", dest.display())?;
-        return Ok(Done::Skipped);
+        return Ok(Done::Skipped(format!("{} already exists", dest.display())));
     }
     writeln!(
         out,
@@ -409,8 +423,10 @@ mod tests {
         // Again: what is there is kept, and the output folder is not taken for a book.
         let (res, log) = run(&dir, &out, false);
         assert!(res.unwrap().is_empty(), "{log}");
-        assert_eq!(log.matches("already exists").count(), 4, "{log}");
-        assert!(log.contains("5 item(s) -> 0 zip(s)"), "{log}");
+        assert_eq!(log.matches("    skipped: ").count(), 5, "{log}");
+        let (_, end) = log.split_once("5 item(s) -> 0 zip(s)").expect("a summary");
+        assert!(end.contains("\nSkipped (5):\n") && !end.contains("FAILED"), "{log}");
+        assert_eq!(end.matches("already exists").count(), 4, "{log}");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -462,6 +478,10 @@ mod tests {
         let (res, log) = run(&dir, &dir.join("out"), false);
         assert!(res.unwrap_err().to_string().contains("2 item(s) could not be converted"));
         assert!(log.contains("not a valid zip") && log.contains("is also named twice"), "{log}");
+        let (_, end) = log.split_once("0 skipped, 2 failed").expect("a summary");
+        assert!(end.contains("\nFAILED (2):\n") && !end.contains("Skipped"), "{log}");
+        assert!(end.contains(&format!("  {}\n      not a valid zip", dir.join("broken.zip").display())), "{log}");
+        assert!(end.contains(&format!("  {}\n      another zip or folder", dir.join("twice.zip").display())), "{log}");
         let mut made: Vec<_> =
             fs::read_dir(dir.join("out")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         made.sort();

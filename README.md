@@ -270,8 +270,10 @@ Trong giao diện: chọn `manga` > `rezip`.
   thì bỏ qua.
 - **Không ghi đè**: zip đã có trong Output được giữ nguyên và bỏ qua, nên chạy lại
   chỉ làm thêm cái mới.
-- Zip hỏng, hoặc zip và folder trùng tên nhau (`a.zip` và `a/`: zip được làm trước),
+- Zip hỏng, hoặc zip và folder trùng tên nhau (`a.zip` và `a/`: folder được làm trước),
   được ghi `FAILED` kèm lý do; các cái khác vẫn làm tiếp.
+- Cuối cùng, dưới dòng tổng kết, tool liệt kê lại từng zip / folder bị bỏ qua
+  (`Skipped`) và bị lỗi (`FAILED`) kèm lý do.
 
 ### watch: theo dõi Downloads
 
