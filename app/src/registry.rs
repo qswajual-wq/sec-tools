@@ -257,7 +257,7 @@ const REZIP: Action = Action {
             label: "Output",
             help: "Folder the new zips go into; a zip that is already there is kept",
             kind: Kind::Folder,
-            default: "./rezip",
+            default: "./__rezip",
             saved: None,
         },
         Field {

@@ -162,7 +162,7 @@ enum MangaCmd {
         #[arg(required = true)]
         inputs: Vec<PathBuf>,
         /// Folder the new zips go into
-        #[arg(short, long, default_value = "rezip")]
+        #[arg(short, long, default_value = "__rezip")]
         out: PathBuf,
         /// Only print what would be made, write nothing
         #[arg(long)]
