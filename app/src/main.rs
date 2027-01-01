@@ -127,8 +127,8 @@ enum MangaCmd {
         /// Only print the plan, do not copy anything
         #[arg(long)]
         dry_run: bool,
-        /// Upload the copies to ichigo.moe afterwards. The access cookie is
-        /// read from $ICHIGO_ACCESS_COOKIE, then the one saved by an earlier
+        /// Upload the copies to ichigo.moe afterwards and download the
+        /// translations into <out>/translated. The refresh token is read from $ICHIGO_ACCESS_COOKIE, then the one saved by an earlier
         /// run, or asked for
         #[arg(long)]
         upload: bool,
@@ -138,6 +138,11 @@ enum MangaCmd {
         /// With --upload: minutes to pause after one batch before the next
         #[arg(long, default_value_t = ichigo::DEFAULT_WAIT_MINUTES)]
         wait: u64,
+        /// With --upload: existing folder each translated zip is moved to once
+        /// downloaded [default: the usual folder if this machine has it, else
+        /// they stay in <out>/translated]
+        #[arg(long)]
+        move_to: Option<PathBuf>,
     },
     /// Split zips of images into zips of at most --per-zip images each, in
     /// page order: book.zip -> book_1.zip, book_2.zip, ... each holding book/<images>
@@ -183,7 +188,7 @@ enum MangaCmd {
     },
 }
 
-/// The access cookie for ichigo.moe: from the environment, else the one an
+/// The login for ichigo.moe: from the environment, else the one an
 /// earlier run saved (while it is valid), else typed in. It is kept for next time.
 fn ask_cookie(lang: &str, wait_minutes: u64) -> Result<ichigo::UploadOpts> {
     use io::Write;
@@ -191,7 +196,7 @@ fn ask_cookie(lang: &str, wait_minutes: u64) -> Result<ichigo::UploadOpts> {
     let cookie = match std::env::var(ichigo::COOKIE_ENV).ok().filter(|v| !v.trim().is_empty()).or_else(ichigo::saved_cookie) {
         Some(value) => value,
         None => {
-            write!(err, "Access cookie (access_cookie of your ichigo.moe login): ")?;
+            write!(err, "Refresh token (refresh_token_cookie of your ichigo.moe login): ")?;
             err.flush()?;
             let mut line = String::new();
             io::stdin().read_line(&mut line)?;
@@ -223,14 +228,18 @@ fn main() -> Result<()> {
         }
         Some(Cmd::Manga { cmd }) => match cmd {
             MangaCmd::Count { inputs } => zipsort::run_count(&inputs, &mut out, &mut err),
-            MangaCmd::Pack { inputs, out: dest, max, prefix, dry_run, upload, lang, wait } => {
+            MangaCmd::Pack { inputs, out: dest, max, prefix, dry_run, upload, lang, wait, move_to } => {
                 // Asked before anything is copied.
-                let upload = if upload { Some(ask_cookie(&lang, wait)?) } else { None };
+                let upload = if upload {
+                    let dest = move_to.or_else(|| pack::done_dir().map(PathBuf::from));
+                    Some(ask_cookie(&lang, wait)?.move_to(dest)?)
+                } else {
+                    None
+                };
                 pack::run(
                     &zipsort::PackOpts { inputs, out: dest, max, prefix, dry_run },
                     upload.as_ref(),
                     &mut out,
-                    &mut err,
                     &NEVER,
                 )
             }

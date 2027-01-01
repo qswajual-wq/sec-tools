@@ -1,4 +1,4 @@
-//! The saved access cookie: `<config dir>/sec-tools/ichigo-cookie`, readable
+//! The saved login (access cookie and refresh token): `<config dir>/sec-tools/ichigo-cookie`, readable
 //! only by the owner, next to the login that `auth` keeps.
 
 use anyhow::{Context, Result};

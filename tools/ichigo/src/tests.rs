@@ -20,7 +20,7 @@ fn takes_the_cookie_however_it_was_copied() {
         format!("Cookie: _0d8a7=5ab1; access_cookie={ACCESS}; refresh_token_cookie={REFRESH}"),
         format!("'{ACCESS}'"),
     ] {
-        assert_eq!(parse_cookie(&raw).unwrap(), ACCESS, "{raw}");
+        assert_eq!(parse_cookie(&raw).unwrap().access, ACCESS, "{raw}");
     }
 }
 
@@ -30,9 +30,29 @@ fn refuses_what_is_not_a_usable_access_cookie() {
     assert!(why("").contains("empty"));
     assert!(why("hello").contains("does not look like"));
     assert!(why("a.b.c\"\nheader = \"X: 1").contains("does not look like"), "nothing may leak into the curl config");
-    assert!(why(REFRESH).contains("refresh_token_cookie"));
-    assert!(why(&format!("refresh_token_cookie={REFRESH}")).contains("does not look like"));
+    assert!(why(&format!("access_cookie={REFRESH}")).contains("is a refresh token"));
+    assert!(why("refresh_token_cookie=abc").contains("does not look like"));
     assert!(why(EXPIRED).contains("expired"));
+    assert!(why(&format!("access_cookie={EXPIRED}; refresh_token_cookie={EXPIRED}")).contains("no valid refresh_token_cookie"));
+    assert!(why(&format!("refresh_token_cookie={EXPIRED}")).contains("empty or has expired"));
+}
+
+#[test]
+fn an_expired_access_cookie_is_fine_with_a_refresh_token() {
+    let both = Tokens { access: EXPIRED.to_string(), refresh: Some(REFRESH.to_string()) };
+    for raw in [
+        format!("access_cookie={EXPIRED}; refresh_token_cookie={REFRESH}"),
+        // As "Copy as cURL (cmd)" writes it.
+        format!("curl ^\"https://x/^\" ^ -b ^\"_0d8a7=5ab1; access_cookie={EXPIRED}; refresh_token_cookie={REFRESH}^\" ^ -H ^\"a: b^\""),
+    ] {
+        let tokens = parse_cookie(&raw).unwrap();
+        assert_eq!(tokens, both, "{raw}");
+        assert_eq!(parse_cookie(&tokens.text()).unwrap(), both, "reads back what it keeps");
+    }
+    let alone = parse_cookie(&format!("refresh_token_cookie={REFRESH}")).unwrap();
+    assert_eq!(alone, Tokens { access: String::new(), refresh: Some(REFRESH.to_string()) });
+    assert_eq!(parse_cookie(REFRESH).unwrap(), alone, "the bare value is enough");
+    assert_eq!(parse_cookie(&alone.text()).unwrap(), alone);
 }
 
 #[test]
@@ -48,7 +68,9 @@ fn hashes_like_the_upload_page() {
     assert_eq!(hash40("sec-tools-linux-x86_64-eyJzdWIiOiJ0ZXN0In0"), "7768713e26c44dd703ad3ae994df2c71ab6f9434");
     assert_eq!(hash40("abc"), "0b8732850002b5c40002b5c70002b5c600001505");
     assert_eq!(hash40(""), "0000150500001505000015050000150500001505");
-    assert_eq!(fingerprint(ACCESS), fingerprint(ACCESS), "the same from run to run");
+    let tokens = |access: &str| Tokens { access: access.to_string(), refresh: None };
+    let renewed = "e30.eyJzdWIiOiJ0IiwiZXhwIjo0MTAyNDQ0ODAxfQ.c2ln"; // the same account, another expiry
+    assert_eq!(fingerprint(&tokens(ACCESS)), fingerprint(&tokens(renewed)), "the same after the login was renewed");
 }
 
 #[test]
@@ -84,7 +106,7 @@ impl Req {
 struct Resp {
     status: u16,
     body: String,
-    cookie: Option<&'static str>,
+    cookie: Option<String>,
 }
 
 fn answer(status: u16, body: Value) -> Resp {
@@ -150,7 +172,16 @@ struct Site {
     limit: Option<Value>,
     /// How jobs end; "complete" when empty.
     job_ends: &'static str,
+    /// Times a new access cookie was asked for, and the answer when it is not one.
+    refreshes: u32,
+    refresh_fails: Option<u16>,
+    /// Downloads asked for, and answers to give before the real file.
+    downloads: u32,
+    bad_downloads: Vec<Resp>,
 }
+
+/// A valid zip without files: just the record at its end.
+const ZIP: &str = "PK\x05\x06\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
 
 fn site(state: Site) -> (String, Arc<Mutex<Site>>) {
     let state = Arc::new(Mutex::new(state));
@@ -158,6 +189,18 @@ fn site(state: Site) -> (String, Arc<Mutex<Site>>) {
     let base = serve(move |req| {
         let mut s = shared.lock().unwrap();
         let cookies = req.header("cookie");
+        if req.path == "/storage/file" {
+            assert_eq!(cookies, "", "another server does not get the login");
+            return Resp { status: 200, body: ZIP.to_string(), cookie: None };
+        }
+        if req.path == REFRESH_PATH {
+            s.refreshes += 1;
+            assert_eq!((req.method.as_str(), req.header("content-length")), ("POST", "0"));
+            assert!(cookies.split("; ").any(|c| c == format!("refresh_token_cookie={REFRESH}")), "{cookies}");
+            let cookie = s.refresh_fails.is_none().then(|| format!("access_cookie={ACCESS}; HttpOnly; Path=/"));
+            return Resp { cookie, ..answer(s.refresh_fails.unwrap_or(200), json!({"detail": "refresh"})) };
+        }
+        assert!(!cookies.contains(super::REFRESH), "the refresh token is sent only to renew the login");
         if !cookies.split("; ").any(|c| c == format!("access_cookie={ACCESS}")) {
             return answer(401, json!({"detail": "Missing or bad cookie"}));
         }
@@ -183,7 +226,7 @@ fn site(state: Site) -> (String, Arc<Mutex<Site>>) {
                 s.uploads += 1;
                 s.data.clear();
                 let body = json!({"uploadId": format!("up-{}", s.uploads), "chunkSize": s.chunk, "bytesReceived": 0});
-                Resp { cookie: Some("_pin=m1; Path=/"), ..answer(200, body) }
+                Resp { cookie: Some("_pin=m1; Path=/".to_string()), ..answer(200, body) }
             }
             // Like the real site, an upload lives on one machine: without
             // the cookie that pins the session, it is unknown.
@@ -221,6 +264,13 @@ fn site(state: Site) -> (String, Arc<Mutex<Site>>) {
                 let id = format!("job-{}", s.uploads);
                 answer(200, json!({"jobId": id, "status": status, "translatedImageCount": done, "totalImageCount": 4}))
             }
+            ("GET", p) if p == format!("{API}/download?jobId=job-{}", s.uploads) => {
+                s.downloads += 1;
+                match s.bad_downloads.pop() {
+                    Some(bad) => bad,
+                    None => Resp { status: 200, body: ZIP.to_string(), cookie: None },
+                }
+            }
             (m, p) => panic!("unexpected request {m} {p}"),
         }
     });
@@ -250,7 +300,7 @@ fn run(base: &str, cookie: &str, zips: &[PathBuf]) -> (String, Result<()>) {
 
 fn run_with_gap(base: &str, cookie: &str, zips: &[PathBuf], gap: Duration) -> (String, Result<()>) {
     let mut out = Vec::new();
-    let opts = UploadOpts::new(cookie, "vi", gap).unwrap();
+    let opts = UploadOpts { file: None, ..UploadOpts::new(cookie, "vi", gap).unwrap() };
     let res = upload_all(base, Duration::from_millis(1), zips, &opts, &mut out, &AtomicBool::new(false));
     (String::from_utf8(out).unwrap(), res)
 }
@@ -318,21 +368,155 @@ fn an_upload_limit_stops_the_run_and_says_for_how_long() {
     let (text, res) = run(&base, ACCESS, &zips);
     let err = format!("{:#}", res.unwrap_err());
     assert!(err.contains("takes uploads again in about 10 minutes"), "{err}");
-    assert!(text.contains("zips already uploaded are skipped"), "{text}");
+    assert!(text.contains("Zips already uploaded are listed"), "{text}");
     fs::remove_dir_all(dir.parent().unwrap()).unwrap();
 }
 
 #[test]
-fn a_zip_the_site_rejects_does_not_stop_the_next_one() {
-    let (base, state) = site(Site { chunk: 4096, ..Site::default() });
-    let (dir, zips) = folder("reject", &[("bad.zip", 300), ("good.zip", 300)]);
+fn downloads_the_translation_when_it_is_done() {
+    let fail = || Resp { status: 503, body: "busy".to_string(), cookie: None };
+    let (base, state) = site(Site { chunk: 4096, bad_downloads: vec![fail()], ..Site::default() });
+    let (dir, zips) = folder("download", &[("a.zip", 300)]);
+    let results = dir.parent().unwrap().join("translated/batch_001");
+    fs::create_dir_all(&results).unwrap();
+    fs::write(results.join("vi-a.zip"), "an older one").unwrap();
     let (text, res) = run(&base, ACCESS, &zips);
-    assert!(text.contains("not uploaded: the site found no images in it"), "{text}");
-    assert!(text.contains("done: 4 of 4 images translated"), "{text}");
-    assert!(format!("{:#}", res.unwrap_err()).contains("1 of 2 zips were not translated"));
-    assert_eq!(state.lock().unwrap().files[0].0, "good.zip");
-    assert_eq!(fs::read_to_string(dir.join(MARKER)).unwrap(), "job-1\t300\tgood.zip\n");
+    res.unwrap_or_else(|e| panic!("{e:#}\n{text}"));
+    assert!(text.contains("download failed (the download answered HTTP 503: busy); trying again"), "{text}");
+    assert!(text.contains("downloaded: ") && text.contains("vi-a (2).zip  (22 B)"), "{text}");
+    assert_eq!(state.lock().unwrap().downloads, 2);
+    assert_eq!(fs::read_to_string(results.join("vi-a (2).zip")).unwrap(), ZIP);
+    assert_eq!(fs::read_to_string(results.join("vi-a.zip")).unwrap(), "an older one", "nothing is overwritten");
+    assert_eq!(fs::read_dir(&results).unwrap().count(), 2, "no partial file stays");
     fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn moves_the_download_into_the_chosen_folder() {
+    let (base, _) = site(Site { chunk: 4096, ..Site::default() });
+    let (dir, zips) = folder("move", &[("a.zip", 300)]);
+    let root = dir.parent().unwrap();
+    let done = root.join("done");
+    let opts = || UploadOpts { file: None, ..UploadOpts::new(ACCESS, "vi", Duration::ZERO).unwrap() };
+    assert!(opts().move_to(Some(done.clone())).err().unwrap().to_string().contains("does not exist"));
+    fs::create_dir_all(&done).unwrap();
+    fs::write(done.join("vi-a.zip"), "an older one").unwrap();
+
+    let opts = opts().move_to(Some(done.clone())).unwrap();
+    let mut out = Vec::new();
+    upload_all(&base, Duration::from_millis(1), &zips, &opts, &mut out, &AtomicBool::new(false)).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.contains(&format!("moved to: {}", done.join("vi-a (2).zip").display())), "{text}");
+    assert_eq!(fs::read_to_string(done.join("vi-a (2).zip")).unwrap(), ZIP);
+    assert_eq!(fs::read_to_string(done.join("vi-a.zip")).unwrap(), "an older one", "nothing is overwritten");
+    assert!(!root.join("translated").exists(), "no empty folders stay");
+    assert!(zips[0].exists(), "the copy that was uploaded stays");
+
+    // To another drive, a move is a copy.
+    let (from, to) = (root.join("x.zip"), done.join("x.zip"));
+    fs::write(&from, ZIP).unwrap();
+    copy_over(&from, &to).unwrap();
+    assert!(!from.exists() && fs::read_to_string(&to).unwrap() == ZIP);
+
+    // The folder has gone away meanwhile: the run stops, the download stays.
+    fs::remove_dir_all(&done).unwrap();
+    fs::remove_file(dir.join(MARKER)).unwrap();
+    let res = upload_all(&base, Duration::from_millis(1), &zips, &opts, &mut Vec::new(), &AtomicBool::new(false));
+    assert!(format!("{:#}", res.unwrap_err()).contains("but not moved"));
+    assert!(root.join("translated/batch_001/vi-a.zip").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_download_from_another_server_does_not_get_the_login() {
+    let (base, state) = site(Site { chunk: 4096, ..Site::default() });
+    let elsewhere = format!("x=1\r\nLocation: {}/storage/file", base.replace("127.0.0.1", "localhost"));
+    state.lock().unwrap().bad_downloads.push(Resp { status: 302, body: String::new(), cookie: Some(elsewhere) });
+    let (dir, zips) = folder("redirect", &[("a.zip", 300)]);
+    let (text, res) = run(&base, ACCESS, &zips);
+    res.unwrap_or_else(|e| panic!("{e:#}\n{text}"));
+    assert!(dir.parent().unwrap().join("translated/batch_001/vi-a.zip").exists());
+    fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn a_failed_download_stops_the_run() {
+    for (status, body, want) in [(404, "{}", "HTTP 404"), (200, "<html>", "not a complete zip")] {
+        let bad = Resp { status, body: body.to_string(), cookie: None };
+        let (base, state) = site(Site { chunk: 4096, bad_downloads: vec![bad], ..Site::default() });
+        let (dir, zips) = folder(&format!("no-download-{status}"), &[("a.zip", 300), ("b.zip", 300)]);
+        let (text, res) = run(&base, ACCESS, &zips);
+        let err = format!("{:#}", res.unwrap_err());
+        assert!(err.contains("stopped at [1/2] batch_001/a.zip: translated, but not downloaded") && err.contains(want), "{err}");
+        assert!(text.contains("1 translated, 0 uploaded earlier, 0 failed, 1 left"), "{text}");
+        assert_eq!(state.lock().unwrap().uploads, 1);
+        let results = dir.parent().unwrap().join("translated/batch_001");
+        assert_eq!(fs::read_dir(results).unwrap().count(), 0, "nothing broken stays");
+        fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn a_zip_the_site_rejects_stops_the_run() {
+    let (base, state) = site(Site { chunk: 4096, ..Site::default() });
+    let (dir, zips) = folder("reject", &[("a.zip", 300), ("bad.zip", 300), ("good.zip", 300)]);
+    let (text, res) = run(&base, ACCESS, &zips);
+    let err = format!("{:#}", res.unwrap_err());
+    assert_eq!(err, "stopped at [2/3] batch_001/bad.zip: not uploaded: the site found no images in it");
+    assert!(!text.contains("good.zip"), "{text}");
+    assert!(text.contains("1 translated, 0 uploaded earlier, 1 failed, 1 left"), "{text}");
+    assert_eq!(state.lock().unwrap().files.len(), 1);
+    assert_eq!(fs::read_to_string(dir.join(MARKER)).unwrap(), "job-1\t300\ta.zip\n");
+    fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn an_expired_login_is_renewed_and_kept() {
+    // One that has expired by its own date, one only the site refuses, and none at all.
+    let refused = ACCESS.replace(".c2ln", ".b3Ro");
+    for (i, access) in [EXPIRED, &refused, ""].into_iter().enumerate() {
+        let (base, state) = site(Site { chunk: 4096, ..Site::default() });
+        let (dir, zips) = folder(&format!("renew-{i}"), &[("a.zip", 300), ("b.zip", 300)]);
+        let file = dir.join("login");
+        let raw = format!("access_cookie={access}; refresh_token_cookie={REFRESH}");
+        let opts = UploadOpts { file: Some(file.clone()), ..UploadOpts::new(&raw, "vi", Duration::ZERO).unwrap() };
+        let mut out = Vec::new();
+        let res = upload_all(&base, Duration::from_millis(1), &zips, &opts, &mut out, &AtomicBool::new(false));
+        let text = String::from_utf8(out).unwrap();
+        res.unwrap_or_else(|e| panic!("{e:#}\n{text}"));
+        assert!(text.contains("Got a new access cookie") && !text.contains("eyJ"), "{text}");
+        assert_eq!(state.lock().unwrap().refreshes, 1, "one is enough for the whole run");
+        assert_eq!(state.lock().unwrap().files.len(), 2);
+        assert_eq!(fs::read_to_string(&file).unwrap(), format!("access_cookie={ACCESS}; refresh_token_cookie={REFRESH}\n"));
+
+        // Done ahead of the upload, the same happens, and then no more.
+        let mut out = Vec::new();
+        let renewed = opts.renewed_at(&base, &mut out).unwrap();
+        renewed.renewed_at(&base, &mut out).unwrap();
+        let expected = if i == 1 { 1 } else { 2 };
+        assert_eq!(state.lock().unwrap().refreshes, expected);
+        fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn a_login_that_cannot_be_renewed_stops_the_run_at_once() {
+    for (status, want, refused) in [
+        (401, "refused the refresh token (HTTP 401)", true),
+        (500, "/auth/refresh answered HTTP 500", false),
+        (200, "sent no new access_cookie", false),
+    ] {
+        let (base, state) = site(Site { chunk: 4096, refresh_fails: Some(status), ..Site::default() });
+        let (dir, zips) = folder(&format!("no-renew-{status}"), &[("a.zip", 300), ("b.zip", 300)]);
+        let (text, res) = run(&base, &format!("access_cookie={EXPIRED}; refresh_token_cookie={REFRESH}"), &zips);
+        let err = res.unwrap_err();
+        assert_eq!(err.downcast_ref::<Refused>().is_some(), refused, "only a refused login is forgotten");
+        assert!(format!("{err:#}").contains(want), "{err:#}");
+        assert!(!text.contains("b.zip"), "{text}");
+        let s = state.lock().unwrap();
+        assert_eq!((s.refreshes, s.uploads), (1, 0), "asked once, nothing uploaded");
+        fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
 }
 
 #[test]
@@ -340,8 +524,7 @@ fn a_job_the_site_fails_can_be_uploaded_again_and_a_partial_one_is_reported() {
     let (base, _) = site(Site { chunk: 4096, job_ends: "error", ..Site::default() });
     let (dir, zips) = folder("failed-job", &[("a.zip", 300)]);
     let (text, res) = run(&base, ACCESS, &zips);
-    assert!(text.contains("the site could not translate this file (job job-1)"), "{text}");
-    assert!(res.is_err());
+    assert!(format!("{:#}", res.unwrap_err()).contains("the site could not translate this file (job job-1)"), "{text}");
     assert!(!dir.join(MARKER).exists(), "not kept as uploaded");
     fs::remove_dir_all(dir.parent().unwrap()).unwrap();
 

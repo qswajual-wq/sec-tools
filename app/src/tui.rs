@@ -987,7 +987,7 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.screen, Screen::Form);
         assert_eq!(app.cur_action().name, "pack");
-        assert_eq!(app.cur_action().fields[0].label, "Access cookie", "the cookie comes first");
+        assert_eq!(app.cur_action().fields[0].label, "Refresh token", "the cookie comes first");
         assert_eq!(app.values[5], "false", "pack copies files unless dry run is switched on");
         assert_eq!(app.values[7], "65", "an hour and five minutes between two batches");
 
@@ -1076,7 +1076,7 @@ mod tests {
         wait_done(&mut app);
         assert!(app.ok, "{:?}", app.output);
         assert!(root.join("out/batch_001/a.zip").exists());
-        assert!(app.output.iter().any(|l| l.contains("No access cookie given: nothing uploaded.")), "{:?}", app.output);
+        assert!(app.output.iter().any(|l| l.contains("No refresh token given: nothing uploaded.")), "{:?}", app.output);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1089,7 +1089,7 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         wait_done(&mut app);
         assert!(!app.ok);
-        assert!(app.output.iter().any(|l| l.contains("does not look like the access_cookie value")), "{:?}", app.output);
+        assert!(app.output.iter().any(|l| l.contains("does not look like the refresh_token_cookie")), "{:?}", app.output);
         assert!(!root.exists(), "nothing was created");
     }
 
@@ -1107,13 +1107,13 @@ mod tests {
     #[test]
     fn the_cookie_is_pasted_in_one_piece_and_never_shown() {
         let mut app = pack_form();
-        assert_eq!((app.field, app.cur_action().fields[0].label), (0, "Access cookie"));
+        assert_eq!((app.field, app.cur_action().fields[0].label), (0, "Refresh token"));
         app.values[0] = "an-old-one".to_string();
         app.on_paste("eyJhbGci.eyJzdWIi.c2lnbmF0dXJl\n");
         assert_eq!(app.values[0], "eyJhbGci.eyJzdWIi.c2lnbmF0dXJl", "a paste replaces what was there, without its line break");
         assert_eq!(app.screen, Screen::Form, "a paste never starts the action");
         let text = screen_text(&app);
-        assert!(text.contains("Access cookie"));
+        assert!(text.contains("Refresh token"));
         assert!(text.contains("(30 characters)"), "{text}");
         assert!(!text.contains("eyJ"), "the value itself stays off the screen");
 

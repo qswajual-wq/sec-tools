@@ -51,7 +51,7 @@ pub fn run_count(inputs: &[PathBuf], out: &mut dyn Write, err: &mut dyn Write) -
 /// Copy zip files into batch folders, each holding at most `max` images.
 /// The originals stay where they are. Returns the copies, one list per batch
 /// folder (in a dry run: where they would be).
-pub fn run_pack(a: &PackOpts, out: &mut dyn Write, err: &mut dyn Write) -> Result<Vec<Vec<PathBuf>>> {
+pub fn run_pack(a: &PackOpts, out: &mut dyn Write) -> Result<Vec<Vec<PathBuf>>> {
     if a.max == 0 {
         bail!("--max must be greater than 0");
     }
@@ -59,7 +59,11 @@ pub fn run_pack(a: &PackOpts, out: &mut dyn Write, err: &mut dyn Write) -> Resul
     if zips.is_empty() {
         bail!("no .zip files found");
     }
-    let infos = scan_all(&zips, err)?;
+    // A zip that cannot be read ends the run before anything is copied.
+    let infos = zips
+        .iter()
+        .map(|z| Ok(ZipInfo { path: z.clone(), images: count_images(z).with_context(|| format!("cannot read {}", z.display()))? }))
+        .collect::<Result<Vec<_>>>()?;
     let bins = pack(&infos, a.max);
     let mut batches = Vec::with_capacity(bins.len());
 

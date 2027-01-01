@@ -165,8 +165,8 @@ const QUESTIONS: Field = Field {
 };
 
 const COOKIE: Field = Field {
-    label: "Access cookie",
-    help: "access_cookie of your ichigo.moe login. Paste replaces it, Backspace clears it. Kept until it expires",
+    label: "Refresh token",
+    help: "refresh_token_cookie of your ichigo.moe login. Paste replaces it, Backspace clears it. Kept until it expires",
     kind: Kind::Secret,
     default: "",
     saved: Some(ichigo::saved_cookie),
@@ -378,10 +378,10 @@ const COUNT: Action = Action {
 
 const PACK: Action = Action {
     name: "pack",
-    desc: "Copy zips into capped batch folders, then upload them to ichigo.moe",
+    desc: "Copy zips into capped batch folders, then translate them on ichigo.moe",
     fields: &[
         Field {
-            help: "access_cookie of your ichigo.moe login, to upload after copying. Empty: copy only. Paste replaces it, Backspace clears it",
+            help: "refresh_token_cookie of your ichigo.moe login, to translate and download. Empty: copy only. Paste replaces it",
             ..COOKIE
         },
         INPUT,
@@ -415,6 +415,13 @@ const PACK: Action = Action {
         },
         LANG,
         WAIT,
+        Field {
+            label: "Move to",
+            help: "Existing folder each translated zip is moved to once downloaded. Empty: it stays in <Output>/translated",
+            kind: Kind::Folder,
+            default: "",
+            saved: Some(crate::pack::done_dir),
+        },
     ],
     run: Run::Live(|v, out, stop| {
         let opts = zipsort::PackOpts {
@@ -427,12 +434,12 @@ const PACK: Action = Action {
         // Checked before anything is copied.
         let upload = match v[0].trim() {
             "" => None,
-            cookie => Some(upload_opts(cookie, &v[6], &v[7], out)?),
+            cookie => Some(upload_opts(cookie, &v[6], &v[7], out)?.move_to(optional_path(&v[8]))?),
         };
         let shared = RefCell::new(out);
-        crate::pack::run(&opts, upload.as_ref(), &mut Shared(&shared), &mut Shared(&shared), stop)?;
+        crate::pack::run(&opts, upload.as_ref(), &mut Shared(&shared), stop)?;
         if upload.is_none() {
-            writeln!(shared.borrow_mut(), "\nNo access cookie given: nothing uploaded.")?;
+            writeln!(shared.borrow_mut(), "\nNo refresh token given: nothing uploaded.")?;
         }
         Ok(())
     }),

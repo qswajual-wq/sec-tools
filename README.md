@@ -87,7 +87,7 @@ một lệnh con (`sec-tools manga <lệnh>`):
 | Action | Việc |
 |---|---|
 | `count` | Đếm số ảnh trong từng zip |
-| `pack` | Copy các zip vào các folder, mỗi folder tối đa N ảnh; có thể upload lên ichigo.moe ngay sau đó |
+| `pack` | Copy các zip vào các folder, mỗi folder tối đa N ảnh; có thể upload lên ichigo.moe ngay sau đó và tải bản dịch về |
 | `split` | Chia một zip thành nhiều zip nhỏ, mỗi zip N ảnh, theo thứ tự trang |
 | `rezip` | Đưa mọi zip và folder về cùng một dạng: `{tên}.zip` chứa `{tên}/` rồi tới ảnh |
 | `watch` | Theo dõi Downloads, chuyển zip/rar mới tải xong sang một thư mục |
@@ -132,39 +132,52 @@ file `._*`.
 để dịch (xem [Upload lên ichigo.moe](#upload-lên-ichigomoe)), lần lượt từng
 batch, từng zip.
 
-- Trong giao diện terminal: ô đầu tiên của form `pack` là **Access cookie**. Dán
-  giá trị `access_cookie` của phiên đăng nhập ichigo.moe vào đó (ô này che nội
+- Trong giao diện terminal: ô đầu tiên của form `pack` là **Refresh token**. Dán
+  `refresh_token_cookie` của phiên đăng nhập ichigo.moe vào đó (ô này che nội
   dung, chỉ hiện số ký tự). Để trống thì `pack` chỉ copy, không upload. Ô
   **Language** là ngôn ngữ đích, mặc định `vi`. Ô **Wait (min)** là số phút nghỉ
   giữa hai batch, mặc định `65`.
-- Dòng lệnh: thêm `--upload` (và `--lang en`, `--wait 90` nếu cần).
+  Ô **Move to** là thư mục nhận bản dịch sau khi tải về.
+- Dòng lệnh: thêm `--upload` (và `--lang en`, `--wait 90`, `--move-to <thư mục>`
+  nếu cần).
 
 ```sh
 sec-tools manga pack ./zips --out ./sorted --upload
 ```
 
-Cookie được kiểm tra trước khi copy: dán sai thì tool báo lỗi ngay, chưa copy gì.
-Bật "Dry run" thì không upload.
+Cookie được kiểm tra (và làm mới nếu đã hết hạn) trước khi copy: có lỗi thì tool
+báo ngay, chưa copy gì. Bật "Dry run" thì không upload.
+
+Mỗi dòng tiến trình của `pack` có mốc thời gian theo giờ máy, dạng
+`[ngày/tháng giờ:phút:giây]`. **Lỗi ở bước nào thì dừng ngay ở bước đó**, không
+chạy tiếp, và in dòng `FAILED: ...` kèm nguyên nhân. Một zip không đọc được cũng
+làm `pack` dừng trước khi copy.
 
 ### Upload lên ichigo.moe
 
 Phần upload của `pack` gửi từng zip lên ichigo.moe để dịch, theo đúng cách trang
-upload của họ làm: gửi file theo từng khúc, rồi chờ dịch xong mới gửi file kế
+upload của họ làm: gửi file theo từng khúc, rồi chờ dịch xong, tải bản dịch về rồi mới gửi file kế
 tiếp. Không còn lệnh upload riêng: upload chỉ chạy ngay sau khi `pack` copy xong.
 
-#### Access cookie
+#### Refresh token
 
-Lấy cookie: đăng nhập ichigo.moe trên trình duyệt, mở DevTools (F12) > Storage
-(Firefox) hoặc Application (Chrome) > Cookies > `https://ichigo.moe`, copy giá
-trị của `access_cookie`. Dán nguyên dòng `Cookie: ...` hay `access_cookie=...`
-cũng được, tool tự tách.
+Chỉ cần dán `refresh_token_cookie`, tool tự lấy `access_cookie`. Cách lấy: đăng
+nhập ichigo.moe trên trình duyệt, mở DevTools (F12) > Storage (Firefox) hoặc
+Application (Chrome) > Cookies > `https://ichigo.moe`, copy giá trị của
+`refresh_token_cookie`. Dán nguyên dòng `Cookie: ...` cũng được. Chỉ dán
+`access_cookie` vẫn chạy, nhưng khi nó hết hạn thì tool không tự làm mới được.
+
+Khi `access_cookie` hết hạn (hoặc trang trả về HTTP 401), tool gọi
+`POST /auth/refresh` bằng `refresh_token_cookie` để lấy cookie mới, lưu lại rồi
+chạy tiếp. Nếu không lấy được cookie mới, tool dừng ngay và nêu nguyên nhân.
 
 Cookie được lưu lại sau khi nhập, lần sau mở form là đã điền sẵn (vẫn bị che):
 
 - Lưu ở `~/.config/sec-tools/ichigo-cookie` (Windows: `%APPDATA%\sec-tools\ichigo-cookie`),
   chỉ chủ máy đọc được.
-- Khi cookie hết hạn (khoảng 30 ngày), hoặc trang từ chối nó, tool xoá bản đã lưu
-  và ô nhập trở lại trống: đăng nhập lại ichigo.moe rồi dán cookie mới.
+- Khi cookie hết hạn mà không làm mới được (không có refresh token, hoặc refresh
+  token cũng hết hạn), hoặc trang từ chối nó, tool xoá bản đã lưu và ô nhập trở
+  lại trống: đăng nhập lại ichigo.moe rồi dán cookie mới.
 - Đổi cookie: dán cookie mới vào ô (dán sẽ thay hẳn giá trị cũ). Nhấn `Backspace`
   một lần để xoá trắng ô. Muốn xoá hẳn cookie đã lưu thì xoá file nói trên.
 - Ở dòng lệnh, cookie lấy theo thứ tự: biến môi trường `ICHIGO_ACCESS_COOKIE`,
@@ -180,10 +193,22 @@ mới upload batch kế tiếp: mặc định **65 phút** (1 tiếng 5 phút), 
 **Wait (min)** hoặc `--wait <số phút>`. Trong lúc nghỉ, cứ 10 phút tool in thời
 gian còn lại; màn hình phải để mở cho tới khi xong hết.
 
+#### Chuyển bản dịch sang thư mục khác
+
+Tải xong zip nào, tool chuyển ngay zip đó vào thư mục ở ô **Move to** (hoặc
+`--move-to`). Mặc định là `D:\Workspace\mn\Translated\Done\P_2` (trong WSL:
+`/mnt/d/Workspace/mn/Translated/Done/P_2`) nếu máy có thư mục này; không có thì
+bản dịch nằm lại trong `<Output>/translated`. Thư mục phải có sẵn: sai đường dẫn
+thì tool báo lỗi trước khi copy. File trùng tên không bị ghi đè. Chuyển lỗi thì
+tool dừng, file vừa tải vẫn còn trong `translated`.
+
 #### Khi chạy
 
-Mỗi zip in tiến độ upload, trạng thái dịch và mã job. File đã dịch tải về từ
-trang upload của ichigo.moe (mục lịch sử); tool này không tải về.
+Mỗi zip in tiến độ upload, trạng thái dịch và mã job. Dịch xong, tool tự tải bản
+dịch về (như bấm Download trên trang) vào `<Output>/translated/<batch>/`, tên
+`<ngôn ngữ>-<tên zip>`, ví dụ `sorted/translated/batch_001/vi-naruto.zip`. File
+đã có sẵn không bị ghi đè: bản mới có thêm ` (2)`. Tải lỗi thì tool dừng; bản
+dịch vẫn còn trên trang upload của ichigo.moe một thời gian.
 
 - **Ghi lại zip đã upload.** Mỗi folder có file `.ichigo-uploaded` ghi các zip
   đã upload xong.
@@ -192,8 +217,9 @@ trang upload của ichigo.moe (mục lịch sử); tool này không tải về.
   `.ichigo-uploaded`) thì upload tiếp trên trang ichigo.moe.
 - **Tài khoản đang bận.** Nếu tài khoản đang có file khác được xử lý (ví dụ bạn
   đang upload trên trình duyệt), tool chờ rồi tự thử lại.
-- **Một zip bị từ chối** (không có ảnh, zip hỏng, có mật khẩu, quá ~350 MB): tool
-  ghi lý do rồi chuyển sang zip kế tiếp.
+- **Một zip bị từ chối** (không có ảnh, zip hỏng, có mật khẩu, quá ~350 MB)
+  hoặc trang dịch lỗi: tool dừng ngay và ghi lý do, không chuyển sang zip kế tiếp.
+- **Mạng chập chờn**: tool thử gửi lại khúc bị lỗi vài lần; vẫn không được thì dừng.
 - **Dừng giữa chừng**: `Esc` trong giao diện, `Ctrl-C` ở dòng lệnh. Zip đang dịch
   dở vẫn tiếp tục trên server và đã được ghi là đã upload.
 
