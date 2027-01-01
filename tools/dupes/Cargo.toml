@@ -1,0 +1,15 @@
+[package]
+name = "dupes"
+version = "0.1.0"
+edition = "2021"
+description = "Find zips and folders whose first images show the same picture"
+license = "MIT"
+repository = "https://github.com/qswajual-wq/sec-tools"
+
+[dependencies]
+anyhow = "1"
+imgdiff = { path = "../imgdiff" }
+rezip = { path = "../rezip" }
+zip = { version = "9", default-features = false, features = ["deflate"] }
+zipsort = { path = "../zipsort" }
+zipsplit = { path = "../zipsplit" }

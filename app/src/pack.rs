@@ -16,6 +16,12 @@ pub fn done_dir() -> Option<String> {
     Path::new(DONE_DIR).is_dir().then(|| DONE_DIR.to_string())
 }
 
+/// The folder above it, which holds all translated books.
+pub fn done_root() -> Option<String> {
+    let root = Path::new(DONE_DIR).parent()?;
+    root.is_dir().then(|| root.display().to_string())
+}
+
 /// Folder inside the output folder where the new zips are made.
 const WORK_DIR: &str = "__pack_tmp";
 

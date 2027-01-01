@@ -87,6 +87,8 @@ một lệnh con (`sec-tools manga <lệnh>`):
 |---|---|
 | `count` | Đếm số ảnh trong từng zip |
 | `pack` | Rezip, cắt zip quá N ảnh, xếp vào các folder tối đa N ảnh; có thể upload lên ichigo.moe ngay sau đó và tải bản dịch về |
+| `compare` | Kiểm tra hai ảnh có giống nhau không |
+| `dupes` | Tìm các zip và folder có ảnh đầu tiên giống nhau |
 | `split` (chỉ dòng lệnh) | Chia một zip thành nhiều zip nhỏ, mỗi zip N ảnh, theo thứ tự trang |
 | `rezip` (chỉ dòng lệnh) | Đưa mọi zip và folder về cùng một dạng: `{tên}.zip` chứa `{tên}/` rồi tới ảnh |
 | `watch` (chỉ dòng lệnh) | Theo dõi Downloads, chuyển zip/rar mới tải xong sang một thư mục |
@@ -237,6 +239,41 @@ Cần `curl` trên máy. Tool này dùng các địa chỉ mà trang upload củ
 đang dùng, không phải API công bố chính thức: nếu trang đổi cách làm thì tool
 phải sửa theo, và việc dùng công cụ tự động là trách nhiệm của bạn với điều khoản
 của trang.
+
+### compare: hai ảnh có giống nhau không
+
+Chọn hai ảnh (`Ctrl-O` để duyệt, hoặc dán đường dẫn), hoặc gõ:
+
+```sh
+sec-tools manga compare a.jpg b.png
+```
+
+| Kết quả | Nghĩa |
+|---|---|
+| `SAME` | Cùng một ảnh: giống từng byte, giống từng pixel, hoặc chỉ khác kích thước, định dạng, độ nén |
+| `ALMOST THE SAME` | Cùng một ảnh nhưng có phần bị sửa, vd. bản gốc và bản đã dịch |
+| `DIFFERENT` | Hai ảnh khác nhau |
+
+Tool in thêm phần trăm giống nhau và phần trăm diện tích bị khác. Ảnh được so dạng
+xám, nên hai ảnh chỉ khác màu sắc vẫn có thể ra `SAME`. Ảnh bị xoay, lật hoặc cắt
+nhiều sẽ ra `DIFFERENT`. Đọc được jpg, png, webp, gif, bmp, tiff (không có avif, heic).
+
+### dupes: tìm truyện bị trùng
+
+Xem ảnh đầu tiên (số trang nhỏ nhất, vd. `1.webp`) của mọi zip và folder ảnh trong
+một thư mục, kể cả các thư mục con, rồi in đường dẫn của những cái giống nhau. Chỉ
+đọc, không xoá hay sửa gì.
+
+```sh
+sec-tools manga dupes                 # thư mục Done mặc định, không có thì thư mục hiện tại
+sec-tools manga dupes ./truyen
+```
+
+- `DUPLICATE` (đỏ): cùng một ảnh, kể cả khi khác kích thước, định dạng, độ nén.
+- `SIMILAR` (vàng): gần giống, có phần khác nhau, vd. hai bản dịch của một trang.
+- Cái nào không đọc được, hoặc ảnh đầu là trang trắng, thì bỏ qua kèm cảnh báo.
+
+Cách so ảnh giống hệt `compare`.
 
 ### split: chia zip theo số trang
 

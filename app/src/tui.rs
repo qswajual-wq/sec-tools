@@ -449,7 +449,7 @@ impl App {
             Kind::Toggle => return,
             // A hidden value cannot be edited in place: the paste is the new value.
             Kind::Secret => value.clear(),
-            Kind::Text | Kind::Folder | Kind::FolderOrZip => {}
+            Kind::Text | Kind::Folder | Kind::FolderOrZip | Kind::Image => {}
         }
         value.extend(text.chars().filter(|c| !c.is_control()));
     }
@@ -464,7 +464,7 @@ impl App {
         // Ctrl-O (or F2) on a path field: pick the path in the folder browser.
         if kind.is_path() && (key.code == KeyCode::F(2) || (ctrl && key.code == KeyCode::Char('o'))) {
             let from = self.values[self.field].clone();
-            self.open_picker(Target::Field { files: kind == Kind::FolderOrZip }, &from);
+            self.open_picker(Target::Field { files: kind.files() }, &from);
             return;
         }
         let value = &mut self.values[self.field];
@@ -816,10 +816,10 @@ fn draw_dir(f: &mut Frame, p: &Picker, field: Option<&str>, area: Rect) {
         }
         (Some(label), true) => format!(" {label}: Enter puts the saved folder in the field; d removes it from this list only."),
         (Some(label), false) => {
-            let what = if p.files_allowed() {
-                "Enter opens a folder or picks a zip"
-            } else {
-                "Enter opens a folder"
+            let what = match p.files() {
+                [] => "Enter opens a folder",
+                ["zip"] => "Enter opens a folder or picks a zip",
+                _ => "Enter opens a folder or picks an image",
             };
             format!(" {label}: {what}; Space (or Enter on ./) puts the folder in the field; s saves it. Paste a path to jump.")
         }
@@ -884,7 +884,7 @@ fn draw_form(f: &mut Frame, app: &App, area: Rect) {
                 let on = app.values[i] == "true";
                 spans.push(Span::raw(if on { "[x] on" } else { "[ ] off" }));
             }
-            Kind::Text | Kind::Secret | Kind::Folder | Kind::FolderOrZip => {
+            Kind::Text | Kind::Secret | Kind::Folder | Kind::FolderOrZip | Kind::Image => {
                 let value = &app.values[i];
                 spans.push(Span::raw(match field.kind {
                     // Never on screen: only how much was entered.
@@ -997,7 +997,7 @@ mod tests {
         let app = App::new();
         let text = screen_text(&app);
         assert!(text.contains("tools[3]"), "{text}");
-        assert!(text.contains("manga") && text.contains("count, pack"), "{text}");
+        assert!(text.contains("manga") && text.contains("count, pack, compare, dupes"), "{text}");
         assert!(text.contains("quiz") && text.contains("start, check, activity"), "{text}");
         assert!(text.contains("auth"));
         assert!(!text.contains("ichigo") && !text.contains("zipsort"), "{text}");
@@ -1360,7 +1360,7 @@ mod tests {
         assert!(screen_text(&app).contains("<ctrl-o> browse"));
         app.on_key(ctrl_o);
         assert_eq!(app.screen, Screen::Dir);
-        assert_eq!(app.picker.as_ref().unwrap().target, Target::Field { files: true });
+        assert_eq!(app.picker.as_ref().unwrap().target, Target::Field { files: &["zip"] });
         app.on_paste(&root.display().to_string());
         let text = screen_text(&app);
         assert!(text.contains("<Input>") && text.contains("a.zip") && text.contains("out/"), "{text}");
@@ -1374,7 +1374,7 @@ mod tests {
         app.values[2] = root.join("out").display().to_string();
         press(&mut app, KeyCode::F(2));
         let picker = app.picker.as_ref().unwrap();
-        assert_eq!(picker.target, Target::Field { files: false });
+        assert_eq!(picker.target, Target::Field { files: &[] });
         assert_eq!(picker.at.as_deref(), Some(root.join("out").as_path()));
         press(&mut app, KeyCode::Left); // up to root, out/ highlighted
         press(&mut app, KeyCode::Char(' '));
@@ -1386,6 +1386,38 @@ mod tests {
         app.on_key(ctrl_o);
         press(&mut app, KeyCode::Esc);
         assert_eq!((app.screen, app.values[2].clone()), (Screen::Form, root.join("out").display().to_string()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn compare_picks_images_and_names_a_missing_one() {
+        let root = std::env::temp_dir().join(format!("sec-tools-compare-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        for file in ["a.PNG", "b.zip"] {
+            std::fs::write(root.join(file), b"").unwrap();
+        }
+        let mut app = App::new();
+        app.saved_dirs = None;
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!((app.cur_action().name, app.screen), ("compare", Screen::Form));
+        app.values[0] = root.display().to_string();
+        press(&mut app, KeyCode::F(2));
+        let text = screen_text(&app);
+        assert!(text.contains("a.PNG") && !text.contains("b.zip"), "{text}");
+        press(&mut app, KeyCode::End);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.values[0], root.join("a.PNG").display().to_string());
+
+        // Quotes, as "Copy as path" on Windows puts them, are no part of the path.
+        app.values[0] = format!("\"{}\"", root.join("none.png").display());
+        app.values[1] = app.values[0].clone();
+        press(&mut app, KeyCode::Enter);
+        wait_done(&mut app);
+        assert!(app.output.iter().any(|l| l.contains("Error: cannot read") && !l.contains('"')), "{:?}", app.output);
         let _ = std::fs::remove_dir_all(&root);
     }
 

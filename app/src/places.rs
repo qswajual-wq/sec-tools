@@ -84,7 +84,7 @@ pub enum Row {
     Up,
     /// A folder inside, or a drive.
     Dir { name: String, path: PathBuf },
-    /// A .zip file inside, when files can be picked.
+    /// A file inside, of a type that can be picked.
     File { name: String, path: PathBuf },
 }
 
@@ -96,14 +96,14 @@ fn drives() -> Vec<PathBuf> {
     (b'A'..=b'Z').map(|l| PathBuf::from(format!("{}:\\", l as char))).filter(|p| p.is_dir()).collect()
 }
 
-/// The rows for `at` (`None`: the list of drives): its folders, then its .zip
-/// files when `files` is set, each sorted by name. Names starting with a dot
+/// The rows for `at` (`None`: the list of drives): its folders, then its
+/// files with an extension of `files`, each sorted by name. Names starting with a dot
 /// only when `hidden` is set.
-pub fn rows_for(at: Option<&Path>, hidden: bool, files: bool) -> io::Result<Vec<Row>> {
+pub fn rows_for(at: Option<&Path>, hidden: bool, files: &[&str]) -> io::Result<Vec<Row>> {
     let Some(at) = at else {
         return Ok(drives().into_iter().map(|path| Row::Dir { name: path.display().to_string(), path }).collect());
     };
-    let (mut dirs, mut zips) = (Vec::new(), Vec::new());
+    let (mut dirs, mut picks) = (Vec::new(), Vec::new());
     for entry in fs::read_dir(at)? {
         let Ok(entry) = entry else { continue };
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -114,11 +114,11 @@ pub fn rows_for(at: Option<&Path>, hidden: bool, files: bool) -> io::Result<Vec<
         // Follows links, so a link to a folder is a folder.
         if path.is_dir() {
             dirs.push((name, path));
-        } else if files && path.is_file() && name.to_lowercase().ends_with(".zip") {
-            zips.push((name, path));
+        } else if path.is_file() && has_extension(&path, files) {
+            picks.push((name, path));
         }
     }
-    for list in [&mut dirs, &mut zips] {
+    for list in [&mut dirs, &mut picks] {
         list.sort_by_cached_key(|(name, _)| (name.to_lowercase(), name.clone()));
     }
     let mut rows = vec![Row::Here];
@@ -126,8 +126,12 @@ pub fn rows_for(at: Option<&Path>, hidden: bool, files: bool) -> io::Result<Vec<
         rows.push(Row::Up);
     }
     rows.extend(dirs.into_iter().map(|(name, path)| Row::Dir { name, path }));
-    rows.extend(zips.into_iter().map(|(name, path)| Row::File { name, path }));
+    rows.extend(picks.into_iter().map(|(name, path)| Row::File { name, path }));
     Ok(rows)
+}
+
+fn has_extension(path: &Path, wanted: &[&str]) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| wanted.iter().any(|w| e.eq_ignore_ascii_case(w)))
 }
 
 /// `raw` as an absolute path without `.` parts, `~` meaning the home folder.
@@ -166,8 +170,8 @@ pub struct Note {
 pub enum Target {
     /// Change the folder the app works in.
     Cwd,
-    /// Fill in a form field; with `files`, a .zip file can be picked too.
-    Field { files: bool },
+    /// Fill in a form field; files with an extension of `files` can be picked too.
+    Field { files: &'static [&'static str] },
 }
 
 /// What the screen should do after a key.
@@ -238,9 +242,12 @@ impl Picker {
         picker
     }
 
-    /// .zip files are listed too.
-    pub fn files_allowed(&self) -> bool {
-        matches!(self.target, Target::Field { files: true })
+    /// The extensions of the files that are listed too.
+    pub fn files(&self) -> &'static [&'static str] {
+        match self.target {
+            Target::Field { files } => files,
+            Target::Cwd => &[],
+        }
     }
 
     pub fn on_key(&mut self, key: KeyEvent) -> Done {
@@ -406,7 +413,7 @@ impl Picker {
 
     /// Show the folders inside `at`. On failure nothing changes and the reason is shown.
     fn open(&mut self, at: Option<PathBuf>) -> bool {
-        match rows_for(at.as_deref(), self.hidden, self.files_allowed()) {
+        match rows_for(at.as_deref(), self.hidden, self.files()) {
             Ok(rows) => {
                 self.rows = rows;
                 self.row = 0;
@@ -502,7 +509,7 @@ mod tests {
         }
         fs::write(dir.join("file.zip"), b"").unwrap();
         let names = |hidden| {
-            rows_for(Some(&dir), hidden, false)
+            rows_for(Some(&dir), hidden, &[])
                 .unwrap()
                 .into_iter()
                 .map(|r| match r {
@@ -554,7 +561,7 @@ mod tests {
 
         // Opens where the typed file is, with that file highlighted.
         let typed = dir.join("b.ZIP");
-        let mut p = Picker::new(Some(file.clone()), Target::Field { files: true }, &typed.display().to_string());
+        let mut p = Picker::new(Some(file.clone()), Target::Field { files: &["zip"] }, &typed.display().to_string());
         assert_eq!((p.pane, p.at.as_deref()), (Pane::Browse, Some(dir.as_path())));
         let names: Vec<_> = p
             .rows
@@ -570,7 +577,7 @@ mod tests {
         assert!(load_from(&file).is_empty(), "a file is not a saved folder");
 
         // A folder field lists no files; picking a folder keeps it for later.
-        let mut p = Picker::new(Some(file.clone()), Target::Field { files: false }, &dir.display().to_string());
+        let mut p = Picker::new(Some(file.clone()), Target::Field { files: &[] }, &dir.display().to_string());
         assert!(!p.rows.iter().any(|r| matches!(r, Row::File { .. })));
         assert_eq!(p.on_key(key(KeyCode::Down)), Done::Stay);
         assert_eq!(p.on_key(key(KeyCode::Down)), Done::Stay);

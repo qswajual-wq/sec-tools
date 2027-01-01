@@ -149,6 +149,15 @@ enum MangaCmd {
         #[arg(long)]
         move_to: Option<PathBuf>,
     },
+    /// Check whether two images show the same picture, also when they were
+    /// saved in another size, format or quality
+    Compare { a: PathBuf, b: PathBuf },
+    /// Find zips and folders whose first images show the same picture, in a
+    /// folder and all its subfolders. Nothing is changed
+    Dupes {
+        /// [default: the usual folder of translated books if this machine has it, else this folder]
+        dir: Option<PathBuf>,
+    },
     /// Split zips of images into zips of at most --per-zip images each, in
     /// page order: book.zip -> book_1.zip, book_2.zip, ... each holding book/<images>
     Split {
@@ -257,6 +266,11 @@ fn run() -> Result<()> {
                     &mut out,
                     &NEVER,
                 )
+            }
+            MangaCmd::Compare { a, b } => imgdiff::run_compare(&a, &b, &mut out).map(drop),
+            MangaCmd::Dupes { dir } => {
+                let dir = dir.or_else(|| pack::done_root().map(PathBuf::from)).unwrap_or_else(|| PathBuf::from("."));
+                dupes::run_dupes(&dir, &mut out, &NEVER).map(drop)
             }
             MangaCmd::Split { inputs, out: dest, per_zip, dry_run } => {
                 zipsplit::run_split(&zipsplit::SplitOpts { inputs, out: dest, per_zip, dry_run }, &mut out, &NEVER).map(drop)

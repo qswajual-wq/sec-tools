@@ -337,7 +337,7 @@ fn by_page(mut images: Vec<Image>) -> Result<(Vec<Image>, Vec<String>)> {
 
 /// The number in a file name: the one before the first `_` or `-` if there
 /// is one (`001_02`: 1), else the first one after it (`page_003`: 3).
-fn page_number(path: &str) -> Option<u64> {
+pub fn page_number(path: &str) -> Option<u64> {
     let (stem, _) = stem_and_ext(path);
     let (head, rest) = stem.split_once(['_', '-']).unwrap_or((stem, ""));
     let first = |text: &str| text.split(|c: char| !c.is_ascii_digit()).find(|run| !run.is_empty()).map(str::to_string);

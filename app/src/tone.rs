@@ -19,14 +19,14 @@ pub fn of(line: &str) -> Tone {
     let starts = |words: &[&str]| words.iter().any(|w| text.starts_with(w));
     let ends = |words: &[&str]| words.iter().any(|w| text.ends_with(w));
     if ends(&["(will retry)", "; trying again"])
-        || starts(&["Warning:", "warning:", "skipped:", "Skipped (", "skip ", "Could not ", "done: only "])
+        || starts(&["Warning:", "warning:", "skipped:", "Skipped (", "skip ", "Could not ", "done: only ", "ALMOST THE SAME: ", "SIMILAR: "])
     {
         Tone::Warning
-    } else if starts(&["FAILED", "Error:", "error:"]) || some_failed(text) {
+    } else if starts(&["FAILED", "Error:", "error:", "DIFFERENT: ", "DUPLICATE: "]) || some_failed(text) {
         Tone::Error
     } else if text == "Started." || starts(&["Step ", "Waiting "]) {
         Tone::Step
-    } else if matches!(text, "Finished." | "done" | "Got a new access cookie") || starts(&["done: ", "downloaded: ", "moved to: "]) {
+    } else if matches!(text, "Finished." | "done" | "Got a new access cookie") || starts(&["done: ", "downloaded: ", "moved to: ", "SAME: "]) {
         Tone::Success
     } else {
         Tone::Plain
