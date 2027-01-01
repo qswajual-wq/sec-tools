@@ -276,7 +276,7 @@ const PACK: Action = Action {
             label: "Output",
             help: "Destination directory; batch folders are created inside it",
             kind: Kind::Folder,
-            default: "./sorted",
+            default: "./__sort",
             saved: None,
         },
         Field {

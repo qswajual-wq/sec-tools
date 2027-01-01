@@ -194,6 +194,21 @@ mod tests {
     }
 
     #[test]
+    fn a_duplicate_page_stops_the_run() {
+        let root = temp("dup");
+        for image in ["a/1.png", "b/001_01.png", "b/001_02.png", "c/1.png"] {
+            std::fs::create_dir_all(root.join("in").join(image).parent().unwrap()).unwrap();
+            std::fs::write(root.join("in").join(image), b"x").unwrap();
+        }
+        let (res, text) = run_in(&root, 300, false);
+        assert!(res.is_err());
+        assert!(text.contains("FAILED: ") && text.contains("duplicate page 1: 001_01.png and 001_02.png"), "{text}");
+        assert!(!text.contains("in/c") && !text.contains("Step 2"), "{text}");
+        assert!(!root.join("out/batch_001").exists() && !root.join("out").join(WORK_DIR).exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn an_unreadable_zip_stops_the_run_before_anything_is_packed() {
         let root = temp("badzip");
         std::fs::write(root.join("in/bad.zip"), b"no zip").unwrap();

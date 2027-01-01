@@ -1,19 +1,18 @@
 //! Turn every zip and every folder of images into a zip of one shape:
 //! `name.zip` holding `name/<images>`, where `name` is the name of the
 //! original zip or folder. Whatever folders the images were in before, they
-//! end up directly inside `name/`.
+//! end up directly inside `name/`, named by their page number: `1.png`, `2.png`.
 //!
 //! The originals are only read. Images keep their content byte for byte:
 //! those of a zip are copied as they are stored, those of a folder are stored
 //! without compression (image files are already compressed).
 
 use anyhow::{bail, Context, Result};
-use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use zip::write::SimpleFileOptions;
 use zipsplit::natural_cmp;
 
@@ -116,7 +115,7 @@ fn rezip_all(opts: &RezipOpts, rules: &Rules, out: &mut dyn Write, stop: &Atomic
     let (mut written, mut skipped, mut failed) = (Vec::new(), Vec::new(), Vec::new());
     let mut taken = HashSet::new();
     for item in &items {
-        if stop.load(AtomicOrdering::Relaxed) {
+        if stop.load(Ordering::Relaxed) {
             bail!("stopped; the zips written so far are kept");
         }
         match convert(item, opts, rules.max, &mut taken, out, stop) {
@@ -125,7 +124,7 @@ fn rezip_all(opts: &RezipOpts, rules: &Rules, out: &mut dyn Write, stop: &Atomic
                 writeln!(out, "    skipped: {why}")?;
                 skipped.push((item.path(), why));
             }
-            Err(e) if stop.load(AtomicOrdering::Relaxed) => return Err(e),
+            Err(e) if stop.load(Ordering::Relaxed) => return Err(e),
             Err(e) if rules.strict => return Err(e.context(item.path().display().to_string())),
             Err(e) => {
                 let why = format!("{e:#}");
@@ -226,7 +225,8 @@ fn convert(
         return Ok(Done::Skipped(format!("no images{left_out}")));
     }
     images.sort_by(|a, b| natural_cmp(&a.path, &b.path));
-    let (names, renamed) = flat_names(&images)?;
+    let (images, names) = by_page(images)?;
+    let unnumbered = images.iter().filter(|i| page_number(&i.path).is_none()).count();
 
     let total = images.len();
     let size = max.unwrap_or(total);
@@ -262,8 +262,8 @@ fn convert(
             if i == 0 { left_out.as_str() } else { "" }
         )?;
     }
-    if renamed {
-        writeln!(out, "    subfolder names were put before the image names, to keep the page order")?;
+    if unnumbered > 0 {
+        writeln!(out, "    warning: {unnumbered} image(s) without a page number keep their names and come last")?;
     }
     if !opts.dry_run {
         fs::create_dir_all(&opts.out).with_context(|| format!("create {}", opts.out.display()))?;
@@ -314,31 +314,40 @@ fn list_folder(dir: &Path, prefix: &str, images: &mut Vec<Image>, others: &mut u
     Ok(())
 }
 
-/// A file name for each image, for a single folder without subfolders.
-/// `images` is in page order. Images keep their names, unless images from
-/// different subfolders would then clash or get mixed up (`ch1/1.png`,
-/// `ch2/1.png`): in that case the subfolders become part of the names
-/// (`ch1_1.png`, `ch2_1.png`). Also tells whether that happened.
-fn flat_names(images: &[Image]) -> Result<(Vec<String>, bool)> {
-    let base = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
-    let bases: Vec<String> = images.iter().map(|i| base(&i.path)).collect();
-    if bases.windows(2).all(|w| natural_cmp(&w[0], &w[1]) == Ordering::Less) {
-        return Ok((bases, false));
+/// The images in the order of their page numbers, and their new file names:
+/// the page number without leading zeros, and the extension (`001.png` and
+/// `001_02.png` both become `1.png`). Images without a number keep their
+/// names and come last. Two images that would get the same name are an error:
+/// which one is the page cannot be told.
+fn by_page(mut images: Vec<Image>) -> Result<(Vec<Image>, Vec<String>)> {
+    images.sort_by_key(|i| page_number(&i.path).unwrap_or(u64::MAX));
+    let mut names = Vec::with_capacity(images.len());
+    let mut seen: HashMap<String, &str> = HashMap::new();
+    for image in &images {
+        let (stem, ext) = stem_and_ext(&image.path);
+        let stem = page_number(&image.path).map_or(stem.to_string(), |page| page.to_string());
+        // Without the extension: 1.jpg and 1.png are the same page too.
+        if let Some(other) = seen.insert(stem.to_lowercase(), &image.path) {
+            bail!("duplicate page {stem}: {other} and {} would get the same name", image.path);
+        }
+        names.push(ext.map_or(stem.clone(), |ext| format!("{stem}.{ext}")));
     }
-    // A folder around everything says nothing about the order.
-    let mut common = images[0].path.rsplit_once('/').map_or("", |(dir, _)| dir);
-    while !common.is_empty()
-        && !images.iter().all(|i| i.path.strip_prefix(common).is_some_and(|rest| rest.starts_with('/')))
-    {
-        common = common.rsplit_once('/').map_or("", |(dir, _)| dir);
-    }
-    let skip = if common.is_empty() { 0 } else { common.len() + 1 };
-    let names: Vec<String> = images.iter().map(|i| i.path[skip..].replace('/', "_")).collect();
-    let mut seen = HashSet::new();
-    if let Some(name) = names.iter().find(|n| !seen.insert(n.as_str())) {
-        bail!("two images would both be named {name}");
-    }
-    Ok((names, true))
+    Ok((images, names))
+}
+
+/// The number in a file name: the one before the first `_` or `-` if there
+/// is one (`001_02`: 1), else the first one after it (`page_003`: 3).
+fn page_number(path: &str) -> Option<u64> {
+    let (stem, _) = stem_and_ext(path);
+    let (head, rest) = stem.split_once(['_', '-']).unwrap_or((stem, ""));
+    let first = |text: &str| text.split(|c: char| !c.is_ascii_digit()).find(|run| !run.is_empty()).map(str::to_string);
+    first(head).or_else(|| first(rest))?.parse().ok()
+}
+
+/// The parts of the file name at the end of `path`.
+fn stem_and_ext(path: &str) -> (&str, Option<&str>) {
+    let base = path.rsplit('/').next().unwrap_or(path);
+    base.rsplit_once('.').map_or((base, None), |(stem, ext)| (stem, Some(ext)))
 }
 
 /// Write the zip next to `dest`, then move it into place, so that one that
@@ -362,7 +371,7 @@ fn write_zip<R: io::Read + io::Seek>(
             .with_context(|| format!("create {}", temp.display()))?;
         let mut writer = zip::ZipWriter::new(file);
         for (image, name) in images.iter().zip(names) {
-            if stop.load(AtomicOrdering::Relaxed) {
+            if stop.load(Ordering::Relaxed) {
                 bail!("stopped; the zips written so far are kept");
             }
             let target = format!("{folder}/{name}");
@@ -483,28 +492,20 @@ mod tests {
     }
 
     #[test]
-    fn chapters_keep_their_order_and_do_not_clash() {
+    fn subfolders_are_joined_unless_their_pages_clash() {
         let dir = temp("chapters");
-        make_files(&dir.join("in/book"), &["ch10/1.png", "ch2/1.png", "ch2/2.png"]);
-        make_zip(&dir.join("in/same.zip"), &["same/a/2.png", "same/b/1.png"]);
-        make_zip(&dir.join("in/running.zip"), &["b/3.png", "a/1.png", "a/2.png"]);
-        let (res, log) = run(&dir.join("in"), &dir.join("out"), false);
-        res.unwrap();
-        assert_eq!(
-            read_zip(&dir.join("out/book.zip")),
-            ["book/ch2_1.png = ch2/1.png", "book/ch2_2.png = ch2/2.png", "book/ch10_1.png = ch10/1.png"]
-        );
-        // No clash, but 1.png would jump before 2.png of the first chapter.
-        assert_eq!(
-            read_zip(&dir.join("out/same.zip")),
-            ["same/a_2.png = same/a/2.png", "same/b_1.png = same/b/1.png"]
-        );
-        // Pages counted through all chapters keep their names.
+        fs::create_dir_all(dir.join("in")).unwrap();
+        make_zip(&dir.join("in/running.zip"), &["b/03.png", "a/10.png", "a/2.png"]);
+        run(&dir.join("in"), &dir.join("out"), false).0.unwrap();
         assert_eq!(
             read_zip(&dir.join("out/running.zip")),
-            ["running/1.png = a/1.png", "running/2.png = a/2.png", "running/3.png = b/3.png"]
+            ["running/2.png = a/2.png", "running/3.png = b/03.png", "running/10.png = a/10.png"]
         );
-        assert_eq!(log.matches("subfolder names were put before").count(), 2, "{log}");
+        make_files(&dir.join("in/book"), &["ch1/1.png", "ch2/1.png"]);
+        let (res, log) = run(&dir.join("in"), &dir.join("out"), false);
+        assert!(res.is_err());
+        assert!(log.contains("FAILED: duplicate page 1: ch1/1.png and ch2/1.png would get the same name"), "{log}");
+        assert!(!dir.join("out/book.zip").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -542,10 +543,33 @@ mod tests {
     }
 
     #[test]
+    fn images_are_named_by_their_page_number() {
+        for (name, want) in [
+            ("001.png", Some(1)),
+            ("01.png", Some(1)),
+            ("001_02.png", Some(1)),
+            ("012-013.jpg", Some(12)),
+            ("x 9/p010.jpg", Some(10)),
+            ("page_003.jpg", Some(3)),
+            ("cover.jpg", None),
+        ] {
+            assert_eq!(page_number(name), want, "{name}");
+        }
+        let names = |paths: &[&str]| {
+            let images = paths.iter().map(|p| Image { source: Source::Entry(0), path: p.to_string() }).collect();
+            by_page(images).map(|(_, names)| names).map_err(|e| e.to_string())
+        };
+        assert_eq!(names(&["a/001.png", "a/002_03.JPG", "a/004.png", "cover.jpg"]).unwrap(), ["1.png", "2.JPG", "4.png", "cover.jpg"]);
+        for twice in [["001_01.png", "001_02.png"], ["1.png", "01.jpg"], ["a/cover.jpg", "b/Cover.jpg"]] {
+            assert!(names(&twice).unwrap_err().contains("duplicate page"), "{twice:?}");
+        }
+    }
+
+    #[test]
     fn what_has_too_many_images_is_split_in_page_order() {
         let dir = temp("split");
         make_zip(&dir.join("big.zip"), &["x/10.png", "x/2.png", "x/1.png", "x/3.png", "x/4.png"]);
-        make_files(&dir.join("chapters"), &["ch2/1.png", "ch1/1.png", "ch1/2.png"]);
+        make_files(&dir.join("chapters"), &["ch2/3.png", "ch1/1.png", "ch1/2.png"]);
         make_zip(&dir.join("fits.zip"), &["1.png", "2.png"]);
         make_files(&dir.join("sorted"), &["old/1.png"]);
         let out = dir.join("sorted/__rezip");
@@ -560,7 +584,7 @@ mod tests {
         assert_eq!(run(false), want);
         assert_eq!(read_zip(&out.join("big_1.zip")), ["big/1.png = x/1.png", "big/2.png = x/2.png"]);
         assert_eq!(read_zip(&out.join("big_3.zip")), ["big/10.png = x/10.png"]);
-        assert_eq!(read_zip(&out.join("chapters_2.zip")), ["chapters/ch2_1.png = ch2/1.png"]);
+        assert_eq!(read_zip(&out.join("chapters_2.zip")), ["chapters/3.png = ch2/3.png"]);
         assert_eq!(read_zip(&out.join("fits.zip")).len(), 2);
         let _ = fs::remove_dir_all(&dir);
     }

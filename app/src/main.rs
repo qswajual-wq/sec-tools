@@ -121,7 +121,7 @@ enum MangaCmd {
         #[arg(required = true)]
         inputs: Vec<PathBuf>,
         /// Destination directory; batch folders are created inside it
-        #[arg(short, long)]
+        #[arg(short, long, default_value = "__sort")]
         out: PathBuf,
         /// Most images per batch folder, and so per zip
         #[arg(short, long, default_value_t = 300)]

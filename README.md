@@ -43,7 +43,7 @@ Mỗi tool cũng gọi trực tiếp được, tiện cho script: `sec-tools <to
 ### Đổi thư mục làm việc
 
 Dòng `Dir:` ở góc trên là thư mục app đang đứng: các đường dẫn tương đối (`.`,
-`./sorted`, ...) đều tính từ đây. Nhấn `d`
+`./__sort`, ...) đều tính từ đây. Nhấn `d`
 ở danh sách tool hoặc action để đổi. Màn hình chia hai bên:
 
 - **Bên phải: duyệt thư mục.** `Enter` mở thư mục con, `←`/`h`/`Backspace` lên
@@ -99,7 +99,8 @@ một lệnh con (`sec-tools manga <lệnh>`):
    [`rezip`](#rezip-đưa-mọi-zip-và-folder-về-cùng-một-dạng). Cái nào có nhiều ảnh
    hơn giới hạn (mặc định 300) thì được cắt theo thứ tự trang như `split`:
    `book_1.zip`, `book_2.zip`, … bên trong vẫn là `book/`.
-2. **Xếp folder**: xếp các zip mới vào `batch_001`, `batch_002`, … sao cho tổng
+2. **Xếp folder**: xếp các zip mới vào `batch_001`, `batch_002`, … trong Output
+   (mặc định `./__sort`, đổi bằng `--out`) sao cho tổng
    ảnh mỗi folder không vượt quá giới hạn.
 3. **Dịch** (nếu có refresh token): upload, chờ dịch, tải về, chuyển thư mục.
 
@@ -109,13 +110,13 @@ sec-tools manga count ./zips
 sec-tools manga count a.zip b.zip
 
 # Xem kế hoạch cắt và chia folder, chưa ghi gì
-sec-tools manga pack ./zips --out ./sorted --dry-run
+sec-tools manga pack ./zips --dry-run
 
 # Làm thật, tối đa 300 ảnh mỗi folder
-sec-tools manga pack ./zips --out ./sorted
+sec-tools manga pack ./zips
 
 # Đổi giới hạn và tên folder
-sec-tools manga pack ./zips --out ./sorted --max 500 --prefix lot
+sec-tools manga pack ./zips --max 500 --prefix lot
 ```
 
 Trong giao diện terminal, `pack` mặc định tắt "Dry run", tức là nhấn Enter sẽ
@@ -149,7 +150,7 @@ batch, từng zip.
   nếu cần).
 
 ```sh
-sec-tools manga pack ./zips --out ./sorted --upload
+sec-tools manga pack ./zips --upload
 ```
 
 Cookie được kiểm tra (và làm mới nếu đã hết hạn) trước khi ghi file: có lỗi thì tool
@@ -215,7 +216,7 @@ tool dừng, file vừa tải vẫn còn trong `translated`.
 Mỗi zip in tiến độ upload, trạng thái dịch và mã job. Phần trăm và số ảnh đã dịch
 được cập nhật tại chỗ trên một dòng (ghi ra file thì các dòng này được bỏ đi). Dịch xong, tool tự tải bản
 dịch về (như bấm Download trên trang) vào `<Output>/translated/<batch>/`, tên
-`<ngôn ngữ>-<tên zip>`, ví dụ `sorted/translated/batch_001/vi-naruto.zip`. File
+`<ngôn ngữ>-<tên zip>`, ví dụ `__sort/translated/batch_001/vi-naruto.zip`. File
 đã có sẵn không bị ghi đè: bản mới có thêm ` (2)`. Tải lỗi thì tool dừng; bản
 dịch vẫn còn trên trang upload của ichigo.moe một thời gian.
 
@@ -297,9 +298,12 @@ Lệnh này chỉ có ở dòng lệnh. `pack` tự làm bước này trước k
   mục chỉ có ảnh thì cả thư mục đó thành một zip.
 - **Bản gốc không bị đụng tới**, ảnh giữ nguyên từng byte. Cần đủ dung lượng đĩa cho
   bản mới.
-- **Ảnh nằm trong nhiều thư mục con** được gom vào một thư mục. Tên ảnh giữ nguyên;
-  chỉ khi trùng tên hoặc sai thứ tự trang (vd. `ch1/1.png` và `ch2/1.png`) thì tên
-  thư mục con được ghép vào trước: `ch1_1.png`, `ch2_1.png`.
+- **Tên ảnh đổi thành số trang**, bỏ số 0 ở đầu: `001.png`, `01.png` thành `1.png`.
+  Có `_` hoặc `-` thì ưu tiên số đứng trước: `001_02.png` thành `1.png`; phía trước
+  không có số thì lấy số phía sau: `page_003.jpg` thành `3.jpg`.
+- **Trùng số trang là lỗi**: hai ảnh cùng ra một số (vd. `001_01` và `001_02`, hoặc
+  `ch1/1.png` và `ch2/1.png`) thì tool ghi `FAILED` kèm tên hai ảnh; `pack` dừng hẳn.
+- Ảnh không có số (vd. `cover.jpg`) giữ nguyên tên và nằm cuối, kèm dòng cảnh báo.
 - Chỉ lấy ảnh (cùng danh sách đuôi file như `count`). Zip hay folder không có ảnh
   thì bỏ qua.
 - **Không ghi đè**: zip đã có trong Output được giữ nguyên và bỏ qua, nên chạy lại
