@@ -1,11 +1,14 @@
+mod console;
 mod pack;
 mod places;
 mod registry;
+mod tone;
 mod tui;
 mod update;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
+use console::Console;
 use std::io::{self, IsTerminal};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -192,9 +195,7 @@ enum MangaCmd {
 
 /// The login for ichigo.moe: from the environment, else the one an
 /// earlier run saved (while it is valid), else typed in. It is kept for next time.
-fn ask_cookie(lang: &str, wait_minutes: u64) -> Result<ichigo::UploadOpts> {
-    use io::Write;
-    let mut err = io::stderr();
+fn ask_cookie(lang: &str, wait_minutes: u64, err: &mut dyn io::Write) -> Result<ichigo::UploadOpts> {
     let cookie = match std::env::var(ichigo::COOKIE_ENV).ok().filter(|v| !v.trim().is_empty()).or_else(ichigo::saved_cookie) {
         Some(value) => value,
         None => {
@@ -215,14 +216,25 @@ fn ask_cookie(lang: &str, wait_minutes: u64) -> Result<ichigo::UploadOpts> {
 /// Stop flag that is never set: on the command line, Ctrl-C ends a tool.
 static NEVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-fn main() -> Result<()> {
+fn main() -> std::process::ExitCode {
+    let Err(e) = run() else { return std::process::ExitCode::SUCCESS };
+    use io::Write;
+    let mut err = io::stderr();
+    let is_terminal = err.is_terminal();
+    let _ = writeln!(Console::new(&mut err, is_terminal), "Error: {e:#}");
+    std::process::ExitCode::FAILURE
+}
+
+fn run() -> Result<()> {
     let cli = Cli::parse();
-    let (mut out, mut err) = (io::stdout(), io::stderr());
+    let (mut stdout, mut stderr) = (io::stdout(), io::stderr());
+    let (out_is_terminal, err_is_terminal) = (stdout.is_terminal(), stderr.is_terminal());
+    let (mut out, mut err) = (Console::new(&mut stdout, out_is_terminal), Console::new(&mut stderr, err_is_terminal));
     if let Some(version) = cli.dry_run_update {
         return update::dry_run_update(version, &mut out);
     }
     match cli.cmd {
-        None if out.is_terminal() => tui::run(),
+        None if out_is_terminal => tui::run(),
         None => {
             use clap::CommandFactory;
             Cli::command().print_help()?;
@@ -234,7 +246,7 @@ fn main() -> Result<()> {
                 // Asked before anything is written.
                 let upload = if upload {
                     let dest = move_to.or_else(|| pack::done_dir().map(PathBuf::from));
-                    Some(ask_cookie(&lang, wait)?.move_to(dest)?)
+                    Some(ask_cookie(&lang, wait, &mut err)?.move_to(dest)?)
                 } else {
                     None
                 };
@@ -242,7 +254,7 @@ fn main() -> Result<()> {
                     inputs,
                     &zipsort::PackOpts { out: dest, max, prefix, dry_run },
                     upload.as_ref(),
-                    &mut pack::Console::new(&mut out, io::stdout().is_terminal()),
+                    &mut out,
                     &NEVER,
                 )
             }

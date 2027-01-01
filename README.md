@@ -43,7 +43,7 @@ Mỗi tool cũng gọi trực tiếp được, tiện cho script: `sec-tools <to
 ### Đổi thư mục làm việc
 
 Dòng `Dir:` ở góc trên là thư mục app đang đứng: các đường dẫn tương đối (`.`,
-`./sorted`, ...) và ô "Move to" để trống của `manga watch` đều tính từ đây. Nhấn `d`
+`./sorted`, ...) đều tính từ đây. Nhấn `d`
 ở danh sách tool hoặc action để đổi. Màn hình chia hai bên:
 
 - **Bên phải: duyệt thư mục.** `Enter` mở thư mục con, `←`/`h`/`Backspace` lên
@@ -66,8 +66,7 @@ danh sách chỉ để chọn nhanh.
 #### Chọn đường dẫn cho ô nhập
 
 Bảng chọn này cũng dùng được cho mọi ô nhập đường dẫn trong form: `Input` và
-`Output` của `manga count` / `pack` / `split` / `rezip`, `Watch` và `Move to` của
-`manga watch`. Đứng ở ô đó (dòng ô hiện `<ctrl-o> browse`) rồi nhấn `Ctrl-O` hoặc `F2`.
+`Output` và `Move to` của `manga count` / `pack`. Đứng ở ô đó (dòng ô hiện `<ctrl-o> browse`) rồi nhấn `Ctrl-O` hoặc `F2`.
 Vẫn gõ hoặc dán đường dẫn vào ô như cũ được.
 
 - Bảng mở ngay tại chỗ ô đang trỏ tới. Ô đang chứa một file zip thì file đó được
@@ -88,9 +87,9 @@ một lệnh con (`sec-tools manga <lệnh>`):
 |---|---|
 | `count` | Đếm số ảnh trong từng zip |
 | `pack` | Rezip, cắt zip quá N ảnh, xếp vào các folder tối đa N ảnh; có thể upload lên ichigo.moe ngay sau đó và tải bản dịch về |
-| `split` | Chia một zip thành nhiều zip nhỏ, mỗi zip N ảnh, theo thứ tự trang |
-| `rezip` | Đưa mọi zip và folder về cùng một dạng: `{tên}.zip` chứa `{tên}/` rồi tới ảnh |
-| `watch` | Theo dõi Downloads, chuyển zip/rar mới tải xong sang một thư mục |
+| `split` (chỉ dòng lệnh) | Chia một zip thành nhiều zip nhỏ, mỗi zip N ảnh, theo thứ tự trang |
+| `rezip` (chỉ dòng lệnh) | Đưa mọi zip và folder về cùng một dạng: `{tên}.zip` chứa `{tên}/` rồi tới ảnh |
+| `watch` (chỉ dòng lệnh) | Theo dõi Downloads, chuyển zip/rar mới tải xong sang một thư mục |
 
 ### count, pack: đếm ảnh, xếp zip vào các folder
 
@@ -158,7 +157,8 @@ báo ngay, chưa ghi gì. Bật "Dry run" thì không upload.
 
 Mỗi dòng tiến trình của `pack` có mốc thời gian theo giờ máy, dạng
 `[ngày/tháng giờ:phút:giây]`. **Lỗi ở bước nào thì dừng ngay ở bước đó**, không
-chạy tiếp, và in dòng `FAILED: ...` kèm nguyên nhân. Một zip không đọc được cũng
+chạy tiếp, và in dòng `FAILED: ...` kèm nguyên nhân. Dòng lỗi có màu đỏ, cảnh báo
+màu vàng, bước mới màu xanh dương, việc đã xong màu xanh lá (tắt màu ở dòng lệnh: đặt biến môi trường `NO_COLOR=1`). Một zip không đọc được cũng
 làm `pack` dừng trước khi xếp folder.
 
 ### Upload lên ichigo.moe
@@ -257,8 +257,7 @@ sec-tools manga split ./zips                       # chia mọi zip nằm trong 
 sec-tools manga split book.zip --dry-run           # chỉ xem ảnh nào vào zip nào
 ```
 
-Trong giao diện: chọn `manga` > `split`. Ô Input và Output mở được bảng chọn
-bằng `Ctrl-O`.
+Lệnh này chỉ có ở dòng lệnh. `pack` tự cắt zip quá lớn theo cùng cách.
 
 - **Thứ tự trang** theo số trong tên file: `2.png` đứng trước `10.png`, nên ảnh
   đặt tên `1`, `2`, … `1000` hay `page_001` … đều đúng thứ tự. Zip cuối giữ phần
@@ -291,7 +290,7 @@ sec-tools manga rezip ./truyen --out ./moi
 sec-tools manga rezip ./truyen --dry-run      # chỉ xem sẽ tạo ra gì
 ```
 
-Trong giao diện: chọn `manga` > `rezip`.
+Lệnh này chỉ có ở dòng lệnh. `pack` tự làm bước này trước khi xếp folder.
 
 - **Input** là thư mục chứa các zip và folder cần đổi (chỉ lấy những cái nằm ngay
   trong đó, bỏ qua folder ẩn và chính thư mục Output), hoặc một file zip. Nếu thư
@@ -325,8 +324,7 @@ sec-tools manga watch
 sec-tools manga watch --dir ~/Downloads --to ~/Workspace/inbox --interval 5
 ```
 
-Trong giao diện terminal: chọn `manga` > `watch`, để trống hai ô đầu để dùng mặc
-định, nhấn Enter. Màn hình hiện nhật ký trực tiếp; `Esc` dừng theo dõi và quay lại.
+Lệnh này chỉ có ở dòng lệnh. Dừng bằng `Ctrl-C`.
 
 - **Thư mục Downloads theo hệ điều hành**: Windows lấy theo cài đặt của hệ thống (kể
   cả khi bạn đã dời Downloads sang ổ khác), Linux đọc cấu hình XDG (ví dụ máy tiếng

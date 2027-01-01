@@ -94,58 +94,6 @@ impl Drop for WorkDir {
     }
 }
 
-/// Shows progress on the command line. A line that ends in `\r` is replaced
-/// by the next one; when the output is not a terminal (a file, a pipe) it is
-/// left out.
-pub struct Console<'a> {
-    out: &'a mut dyn Write,
-    /// Columns of the terminal, if it is one.
-    width: Option<usize>,
-    line: Vec<u8>,
-    /// Columns taken by the progress on screen.
-    shown: usize,
-}
-
-impl<'a> Console<'a> {
-    pub fn new(out: &'a mut dyn Write, is_terminal: bool) -> Console<'a> {
-        let width = is_terminal.then(|| ratatui::crossterm::terminal::size().map_or(80, |(columns, _)| usize::from(columns)));
-        Console { out, width, line: Vec::new(), shown: 0 }
-    }
-}
-
-impl Write for Console<'_> {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        for b in buf {
-            if !matches!(b, b'\n' | b'\r') {
-                self.line.push(*b);
-                continue;
-            }
-            let line = std::mem::take(&mut self.line);
-            let text = String::from_utf8_lossy(&line);
-            // Spaces wipe what is left of a longer line before.
-            let old = self.shown;
-            if *b == b'\n' {
-                if old > 0 {
-                    write!(self.out, "\r{:old$}\r", "")?;
-                }
-                writeln!(self.out, "{text}")?;
-                self.shown = 0;
-            } else if let Some(width) = self.width {
-                // A line that wraps could not be replaced.
-                let text: String = text.chars().take(width.saturating_sub(1)).collect();
-                write!(self.out, "\r{text:old$}")?;
-                self.out.flush()?;
-                self.shown = old.max(text.chars().count());
-            }
-        }
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.out.flush()
-    }
-}
-
 /// Puts the local date and time in front of every line that is not empty.
 struct Stamped<'a> {
     out: &'a mut dyn Write,
@@ -191,19 +139,6 @@ mod tests {
             assert!(chrono::NaiveDateTime::parse_from_str(&format!("2027/{time}"), "%Y/%d/%m %H:%M:%S").is_ok(), "{line}");
             assert_eq!(rest, want);
         }
-    }
-
-    #[test]
-    fn the_command_line_replaces_progress_or_leaves_it_out() {
-        let show = |width| {
-            let mut raw = Vec::new();
-            let mut out = Console { out: &mut raw, width, line: Vec::new(), shown: 0 };
-            write!(out, "a\n10 percent\r20%\rdone\nb\n").unwrap();
-            String::from_utf8(raw).unwrap()
-        };
-        assert_eq!(show(None), "a\ndone\nb\n");
-        assert_eq!(show(Some(80)), "a\n\r10 percent\r20%       \r          \rdone\nb\n");
-        assert_eq!(show(Some(5)), "a\n\r10 p\r20% \r    \rdone\nb\n", "cut off where it would wrap");
     }
 
     /// Run without upload on `<root>/in`, into `<root>/out`.

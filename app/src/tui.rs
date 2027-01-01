@@ -2,6 +2,7 @@
 
 use crate::places::{self, Pane, Picker, Target};
 use crate::registry::{self, Action, Kind, Run, Tool};
+use crate::tone::{self, Tone};
 use crate::update;
 use anyhow::Result;
 use ratatui::crossterm::event::{
@@ -908,6 +909,18 @@ fn draw_form(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(lines).block(panel(&title, None, AQUA)), area);
 }
 
+/// An output line in the color of what it tells.
+fn output_line(text: &str) -> Line<'static> {
+    let style = match tone::of(text) {
+        Tone::Plain => Style::new(),
+        Tone::Step => Style::new().fg(AQUA),
+        Tone::Success => Style::new().fg(Color::Green),
+        Tone::Warning => Style::new().fg(Color::Yellow),
+        Tone::Error => Style::new().fg(Color::Red),
+    };
+    Line::styled(format!(" {text}"), style)
+}
+
 fn draw_output(f: &mut Frame, app: &App, area: Rect) {
     let (name, color) = match (&app.live, app.ok) {
         (Some(_), _) => ("running", ORANGE),
@@ -915,7 +928,7 @@ fn draw_output(f: &mut Frame, app: &App, area: Rect) {
         (None, false) => ("failed", Color::Red),
     };
     app.view_rows.set(area.height.saturating_sub(2) as usize);
-    let lines: Vec<Line> = app.output.iter().skip(app.first_line()).map(|l| Line::raw(format!(" {l}"))).collect();
+    let lines: Vec<Line> = app.output.iter().skip(app.first_line()).map(|l| output_line(l)).collect();
     // Wrap so long paths stay readable in a narrow terminal.
     let text = Paragraph::new(lines).wrap(Wrap { trim: false });
     f.render_widget(text.block(panel(name, Some(app.output.len()), color)), area);
@@ -984,7 +997,7 @@ mod tests {
         let app = App::new();
         let text = screen_text(&app);
         assert!(text.contains("tools[3]"), "{text}");
-        assert!(text.contains("manga") && text.contains("count, pack, split, rezip, watch"), "{text}");
+        assert!(text.contains("manga") && text.contains("count, pack"), "{text}");
         assert!(text.contains("quiz") && text.contains("start, check, activity"), "{text}");
         assert!(text.contains("auth"));
         assert!(!text.contains("ichigo") && !text.contains("zipsort"), "{text}");
@@ -1091,6 +1104,16 @@ mod tests {
     }
 
     #[test]
+    fn output_lines_are_colored() {
+        let color = |text| output_line(text).style.fg;
+        assert_eq!(color("FAILED: x"), Some(Color::Red));
+        assert_eq!(color("Warning: x"), Some(Color::Yellow));
+        assert_eq!(color("Step 1: x"), Some(AQUA));
+        assert_eq!(color("Finished."), Some(Color::Green));
+        assert_eq!(color("a.zip"), None);
+    }
+
+    #[test]
     fn progress_stays_on_one_line() {
         let mut app = pack_form();
         app.output.clear();
@@ -1177,60 +1200,21 @@ mod tests {
         assert_eq!(pack_form().values[0], "");
     }
 
-    /// Pump the live action until `want` shows up in its output.
-    fn wait_for(app: &mut App, want: &str) {
-        for _ in 0..200 {
-            app.pump_live();
-            if app.output.iter().any(|l| l.contains(want)) {
-                return;
-            }
-            thread::sleep(Duration::from_millis(50));
-        }
-        panic!("{want:?} never appeared in {:?}", app.output);
-    }
-
-    /// Open the form of `manga watch`, its last action.
-    fn watch_form() -> App {
-        let mut app = App::new();
-        press(&mut app, KeyCode::Enter);
-        press(&mut app, KeyCode::End);
-        press(&mut app, KeyCode::Enter);
-        assert_eq!((app.cur_tool().name, app.cur_action().name, app.screen), ("manga", "watch", Screen::Form));
-        app
-    }
-
     #[test]
-    fn dlwatch_runs_live_moves_a_new_zip_and_stops_on_esc() {
-        let root = std::env::temp_dir().join(format!("sec-tools-dlwatch-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let (dir, dest) = (root.join("Downloads"), root.join("test test"));
-        std::fs::create_dir_all(&dir).unwrap();
-
-        let mut app = watch_form();
-        app.values = vec![dir.display().to_string(), dest.display().to_string(), "1".to_string()];
-        press(&mut app, KeyCode::Enter);
-
-        wait_for(&mut app, "Watching");
-        assert!(app.live.is_some());
-        assert!(screen_text(&app).contains("running"));
-        std::fs::write(dir.join("new.zip"), b"zip").unwrap();
-        wait_for(&mut app, "moved new.zip");
-        assert!(dest.join("new.zip").exists() && !dir.join("new.zip").exists());
+    fn leaving_the_output_stops_a_running_action() {
+        let mut app = pack_form();
+        let (tx, lines) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        app.live = Some(Live { lines, stop: Arc::clone(&stop), passing: false });
+        app.screen = Screen::Output;
+        tx.send(LiveMsg::Line("working".to_string())).unwrap();
+        app.pump_live();
+        let text = screen_text(&app);
+        assert!(text.contains("running") && text.contains("working"), "{text}");
 
         press(&mut app, KeyCode::Esc);
         assert_eq!(app.screen, Screen::Form);
-        assert!(app.live.is_none(), "leaving the screen stops the watch");
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_live_action_that_fails_shows_the_error() {
-        let mut app = watch_form();
-        app.values = vec!["/no/such/folder".to_string(), String::new(), "1".to_string()];
-        press(&mut app, KeyCode::Enter);
-        wait_for(&mut app, "Error: not a folder");
-        assert!(app.live.is_none() && !app.ok);
-        assert!(screen_text(&app).contains("failed"));
+        assert!(app.live.is_none() && stop.load(Ordering::Relaxed));
     }
 
     fn app_with_update() -> App {

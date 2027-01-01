@@ -83,8 +83,9 @@ static TOOLS: &[Tool] = &[MANGA, QUIZ, AUTH];
 
 const MANGA: Tool = Tool {
     name: "manga",
-    desc: "Manga zips: count images, pack into batches, split by pages, rezip, watch Downloads",
-    actions: &[COUNT, PACK, SPLIT, REZIP, WATCH],
+    desc: "Manga zips: count images, pack into batches and translate",
+    // `split`, `rezip` and `watch` are on the command line only.
+    actions: &[COUNT, PACK],
 };
 
 const QUIZ: Tool = Tool {
@@ -196,123 +197,6 @@ const LANG: Field = Field {
     kind: Kind::Text,
     default: ichigo::DEFAULT_LANG,
     saved: None,
-};
-
-const SPLIT: Action = Action {
-    name: "split",
-    desc: "book.zip -> book_1.zip, book_2.zip, ... each holding book/<images>",
-    fields: &[
-        Field {
-            label: "Input",
-            help: "A zip of images, or a folder: each zip directly inside it is split. The originals stay",
-            kind: Kind::FolderOrZip,
-            default: ".",
-            saved: None,
-        },
-        Field {
-            label: "Output",
-            help: "Folder the parts go into: <name>_1.zip, <name>_2.zip, ...",
-            kind: Kind::Folder,
-            default: "./split",
-            saved: None,
-        },
-        Field {
-            label: "Per zip",
-            help: "Most images in one part; the last part holds what is left",
-            kind: Kind::Text,
-            default: "300",
-            saved: None,
-        },
-        Field {
-            label: "Dry run",
-            help: "Off: write the parts. On: only show which images go into which part",
-            kind: Kind::Toggle,
-            default: "false",
-            saved: None,
-        },
-    ],
-    run: Run::Live(|v, out, stop| {
-        let opts = zipsplit::SplitOpts {
-            inputs: vec![path(&v[0], "Input")?],
-            out: path(&v[1], "Output")?,
-            per_zip: v[2].trim().parse().context("Per zip must be a whole number")?,
-            dry_run: v[3] == "true",
-        };
-        zipsplit::run_split(&opts, out, stop).map(drop)
-    }),
-};
-
-const REZIP: Action = Action {
-    name: "rezip",
-    desc: "Every zip and folder -> <name>.zip holding <name>/<images>",
-    fields: &[
-        Field {
-            label: "Input",
-            help: "A folder: each zip and each folder directly inside it is converted. Or one zip. The originals stay",
-            kind: Kind::FolderOrZip,
-            default: ".",
-            saved: None,
-        },
-        Field {
-            label: "Output",
-            help: "Folder the new zips go into; a zip that is already there is kept",
-            kind: Kind::Folder,
-            default: "./__rezip",
-            saved: None,
-        },
-        Field {
-            label: "Dry run",
-            help: "Off: write the zips. On: only show what would be made",
-            kind: Kind::Toggle,
-            default: "false",
-            saved: None,
-        },
-    ],
-    run: Run::Live(|v, out, stop| {
-        let opts = rezip::RezipOpts {
-            inputs: vec![path(&v[0], "Input")?],
-            out: path(&v[1], "Output")?,
-            dry_run: v[2] == "true",
-        };
-        rezip::run_rezip(&opts, out, stop).map(drop)
-    }),
-};
-
-const WATCH: Action = Action {
-    name: "watch",
-    desc: "Watch Downloads, move new zip/rar files into a folder; stops when you leave",
-    fields: &[
-        Field {
-            label: "Watch",
-            help: "Folder to watch; leave empty for the Downloads folder of this system",
-            kind: Kind::Folder,
-            default: "",
-            saved: None,
-        },
-        Field {
-            label: "Move to",
-            help: "Where new zip/rar files go; leave empty for the current folder (Dir, top left)",
-            kind: Kind::Folder,
-            default: "",
-            saved: None,
-        },
-        Field {
-            label: "Interval",
-            help: "Seconds between two looks at the folder",
-            kind: Kind::Text,
-            default: "2",
-            saved: None,
-        },
-    ],
-    run: Run::Live(|v, out, stop| {
-        let secs: u64 = v[2].trim().parse().context("Interval must be a whole number of seconds")?;
-        let opts = dlwatch::WatchOpts {
-            dir: optional_path(&v[0]),
-            dest: optional_path(&v[1]),
-            interval: Duration::from_secs(secs.max(1)),
-        };
-        dlwatch::run_watch(&opts, out, stop)
-    }),
 };
 
 const AUTH: Tool = Tool {
