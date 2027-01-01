@@ -87,25 +87,32 @@ một lệnh con (`sec-tools manga <lệnh>`):
 | Action | Việc |
 |---|---|
 | `count` | Đếm số ảnh trong từng zip |
-| `pack` | Copy các zip vào các folder, mỗi folder tối đa N ảnh; có thể upload lên ichigo.moe ngay sau đó và tải bản dịch về |
+| `pack` | Rezip, cắt zip quá N ảnh, xếp vào các folder tối đa N ảnh; có thể upload lên ichigo.moe ngay sau đó và tải bản dịch về |
 | `split` | Chia một zip thành nhiều zip nhỏ, mỗi zip N ảnh, theo thứ tự trang |
 | `rezip` | Đưa mọi zip và folder về cùng một dạng: `{tên}.zip` chứa `{tên}/` rồi tới ảnh |
 | `watch` | Theo dõi Downloads, chuyển zip/rar mới tải xong sang một thư mục |
 
 ### count, pack: đếm ảnh, xếp zip vào các folder
 
-`count` đếm số ảnh trong từng file zip. `pack` copy các zip vào các folder sao
-cho tổng ảnh mỗi folder không vượt quá giới hạn (mặc định 300).
+`count` đếm số ảnh trong từng file zip. `pack` làm lần lượt:
+
+1. **Rezip**: đưa mọi zip và folder ảnh trong Input về cùng một dạng, như
+   [`rezip`](#rezip-đưa-mọi-zip-và-folder-về-cùng-một-dạng). Cái nào có nhiều ảnh
+   hơn giới hạn (mặc định 300) thì được cắt theo thứ tự trang như `split`:
+   `book_1.zip`, `book_2.zip`, … bên trong vẫn là `book/`.
+2. **Xếp folder**: xếp các zip mới vào `batch_001`, `batch_002`, … sao cho tổng
+   ảnh mỗi folder không vượt quá giới hạn.
+3. **Dịch** (nếu có refresh token): upload, chờ dịch, tải về, chuyển thư mục.
 
 ```sh
 # Đếm ảnh trong từng zip (nhận file hoặc thư mục chứa zip)
 sec-tools manga count ./zips
 sec-tools manga count a.zip b.zip
 
-# Xem kế hoạch chia folder, chưa copy gì
+# Xem kế hoạch cắt và chia folder, chưa ghi gì
 sec-tools manga pack ./zips --out ./sorted --dry-run
 
-# Copy thật, tối đa 300 ảnh mỗi folder
+# Làm thật, tối đa 300 ảnh mỗi folder
 sec-tools manga pack ./zips --out ./sorted
 
 # Đổi giới hạn và tên folder
@@ -113,28 +120,29 @@ sec-tools manga pack ./zips --out ./sorted --max 500 --prefix lot
 ```
 
 Trong giao diện terminal, `pack` mặc định tắt "Dry run", tức là nhấn Enter sẽ
-copy file zip thật. Muốn xem kế hoạch trước thì bật "Dry run" lên (Space).
+tạo file zip thật. Muốn xem kế hoạch trước thì bật "Dry run" lên (Space).
 
-`pack` copy chứ không di chuyển: file zip gốc vẫn nằm nguyên chỗ cũ, bản copy giữ
-nguyên nội dung và thời gian sửa đổi. Cần đủ dung lượng đĩa cho bản copy.
+Zip và folder gốc không bị đụng tới, ảnh giữ nguyên từng byte. Cần đủ dung lượng
+đĩa cho các zip mới. Trong lúc chạy, chúng nằm tạm ở `<Output>/__pack_tmp`; thư mục
+này tự mất khi xong. Nếu tool bị tắt ngang, lần sau nó sẽ nhắc xoá thư mục đó.
 
-Kết quả: `sorted/batch_001`, `sorted/batch_002`, ... Mỗi folder chứa các zip
-với tổng ảnh ≤ `--max`. Zip nào một mình đã vượt `--max` sẽ được đặt riêng
-một folder và in cảnh báo (tool không tách nội dung zip).
+`pack` lấy **mọi folder có ảnh** nằm ngay trong Input (trừ folder ẩn và Output),
+nên đừng để folder ảnh không liên quan ở đó. Zip và folder trùng tên nhau
+(`a.zip` và `a/`) thì tool dừng và báo lỗi.
 
 Ảnh được nhận diện theo đuôi file: jpg, jpeg, png, gif, bmp, webp, tif, tiff,
 heic, heif, avif, svg (không phân biệt hoa thường). Bỏ qua `__MACOSX/` và
 file `._*`.
 
-#### Upload sau khi copy
+#### Upload sau khi xếp
 
-`pack` có thể upload luôn các zip vừa copy lên [ichigo.moe](https://ichigo.moe)
+`pack` có thể upload luôn các zip vừa xếp lên [ichigo.moe](https://ichigo.moe)
 để dịch (xem [Upload lên ichigo.moe](#upload-lên-ichigomoe)), lần lượt từng
 batch, từng zip.
 
 - Trong giao diện terminal: ô đầu tiên của form `pack` là **Refresh token**. Dán
   `refresh_token_cookie` của phiên đăng nhập ichigo.moe vào đó (ô này che nội
-  dung, chỉ hiện số ký tự). Để trống thì `pack` chỉ copy, không upload. Ô
+  dung, chỉ hiện số ký tự). Để trống thì `pack` chỉ xếp, không upload. Ô
   **Language** là ngôn ngữ đích, mặc định `vi`. Ô **Wait (min)** là số phút nghỉ
   giữa hai batch, mặc định `65`.
   Ô **Move to** là thư mục nhận bản dịch sau khi tải về.
@@ -145,19 +153,19 @@ batch, từng zip.
 sec-tools manga pack ./zips --out ./sorted --upload
 ```
 
-Cookie được kiểm tra (và làm mới nếu đã hết hạn) trước khi copy: có lỗi thì tool
-báo ngay, chưa copy gì. Bật "Dry run" thì không upload.
+Cookie được kiểm tra (và làm mới nếu đã hết hạn) trước khi ghi file: có lỗi thì tool
+báo ngay, chưa ghi gì. Bật "Dry run" thì không upload.
 
 Mỗi dòng tiến trình của `pack` có mốc thời gian theo giờ máy, dạng
 `[ngày/tháng giờ:phút:giây]`. **Lỗi ở bước nào thì dừng ngay ở bước đó**, không
 chạy tiếp, và in dòng `FAILED: ...` kèm nguyên nhân. Một zip không đọc được cũng
-làm `pack` dừng trước khi copy.
+làm `pack` dừng trước khi xếp folder.
 
 ### Upload lên ichigo.moe
 
 Phần upload của `pack` gửi từng zip lên ichigo.moe để dịch, theo đúng cách trang
 upload của họ làm: gửi file theo từng khúc, rồi chờ dịch xong, tải bản dịch về rồi mới gửi file kế
-tiếp. Không còn lệnh upload riêng: upload chỉ chạy ngay sau khi `pack` copy xong.
+tiếp. Không còn lệnh upload riêng: upload chỉ chạy ngay sau khi `pack` xếp xong.
 
 #### Refresh token
 
@@ -199,7 +207,7 @@ Tải xong zip nào, tool chuyển ngay zip đó vào thư mục ở ô **Move t
 `--move-to`). Mặc định là `D:\Workspace\mn\Translated\Done\P_2` (trong WSL:
 `/mnt/d/Workspace/mn/Translated/Done/P_2`) nếu máy có thư mục này; không có thì
 bản dịch nằm lại trong `<Output>/translated`. Thư mục phải có sẵn: sai đường dẫn
-thì tool báo lỗi trước khi copy. File trùng tên không bị ghi đè. Chuyển lỗi thì
+thì tool báo lỗi trước khi ghi file. File trùng tên không bị ghi đè. Chuyển lỗi thì
 tool dừng, file vừa tải vẫn còn trong `translated`.
 
 #### Khi chạy

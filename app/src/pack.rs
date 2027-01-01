@@ -1,9 +1,11 @@
-//! `manga pack`, optionally followed by uploading the copies to ichigo.moe.
+//! `manga pack`: bring every zip and folder into one shape (like `rezip`),
+//! splitting what has too many images (like `split`), sort the new zips into
+//! batch folders, and optionally have them translated on ichigo.moe.
 //! Every line it prints starts with the time. The first failure ends the run.
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 /// Where translated zips are moved unless another folder is given.
@@ -11,14 +13,24 @@ const DONE_DIR: &str = if cfg!(windows) { r"D:\Workspace\mn\Translated\Done\P_2"
 
 /// The usual folder for translated zips, on a machine that has it.
 pub fn done_dir() -> Option<String> {
-    std::path::Path::new(DONE_DIR).is_dir().then(|| DONE_DIR.to_string())
+    Path::new(DONE_DIR).is_dir().then(|| DONE_DIR.to_string())
 }
 
-/// Copy the zips into batch folders, then upload the copies batch by batch
-/// when `upload` is given. A dry run uploads nothing.
-pub fn run(opts: &zipsort::PackOpts, upload: Option<&ichigo::UploadOpts>, out: &mut dyn Write, stop: &AtomicBool) -> Result<()> {
+/// Folder inside the output folder where the new zips are made.
+const WORK_DIR: &str = "__pack_tmp";
+
+/// Make the zips and sort them into batch folders, then upload them batch by
+/// batch when `upload` is given. The originals are only read. A dry run
+/// writes and uploads nothing.
+pub fn run(
+    inputs: Vec<PathBuf>,
+    opts: &zipsort::PackOpts,
+    upload: Option<&ichigo::UploadOpts>,
+    out: &mut dyn Write,
+    stop: &AtomicBool,
+) -> Result<()> {
     let mut out = Stamped { out, line: Vec::new() };
-    let res = steps(opts, upload, &mut out, stop);
+    let res = steps(inputs, opts, upload, &mut out, stop);
     match &res {
         Ok(()) => writeln!(out, "Finished.")?,
         Err(e) => writeln!(out, "FAILED: {e:#}")?,
@@ -26,22 +38,60 @@ pub fn run(opts: &zipsort::PackOpts, upload: Option<&ichigo::UploadOpts>, out: &
     res
 }
 
-fn steps(opts: &zipsort::PackOpts, upload: Option<&ichigo::UploadOpts>, out: &mut dyn Write, stop: &AtomicBool) -> Result<()> {
+fn steps(
+    inputs: Vec<PathBuf>,
+    opts: &zipsort::PackOpts,
+    upload: Option<&ichigo::UploadOpts>,
+    out: &mut dyn Write,
+    stop: &AtomicBool,
+) -> Result<()> {
     writeln!(out, "Started.")?;
-    // An expired login is renewed first: if that fails, nothing is copied.
+    if opts.max == 0 {
+        bail!("Max images must be greater than 0");
+    }
+    // An expired login is renewed first: if that fails, nothing is written.
     let upload = match upload {
         Some(upload) if !opts.dry_run => Some(upload.renewed(out)?),
         other => other.cloned(),
     };
-    let batches = zipsort::run_pack(opts, out)?;
+    writeln!(out, "Step 1: rezip, at most {} images per zip", opts.max)?;
+    let work = opts.out.join(WORK_DIR);
+    // Gone again at the end of this function, whatever happens.
+    let _work = if opts.dry_run { None } else { Some(WorkDir::new(&work)?) };
+    let rezip = rezip::RezipOpts { inputs, out: work, dry_run: opts.dry_run };
+    let zips = rezip::run_rezip_split(&rezip, opts.max, &opts.out, out, stop)?;
+    if zips.is_empty() {
+        bail!("no images found: nothing to pack");
+    }
+    writeln!(out, "\nStep 2: sort into folders")?;
+    let batches = zipsort::run_pack(zips, opts, out)?;
     let Some(upload) = upload else { return Ok(()) };
-    writeln!(out)?;
+    writeln!(out, "\nStep 3: upload, translate, download")?;
     if opts.dry_run {
         writeln!(out, "Dry run: nothing uploaded.")?;
         return Ok(());
     }
     let zips: Vec<PathBuf> = batches.into_iter().flatten().collect();
     ichigo::run_upload(&zips, &upload, out, stop)
+}
+
+/// A folder that only this run writes to. It is made when the first zip is
+/// written, and removed at the end with what is left in it.
+struct WorkDir(PathBuf);
+
+impl WorkDir {
+    fn new(path: &Path) -> Result<WorkDir> {
+        if path.exists() {
+            bail!("{} is left from a run that was cut off; delete it and run again", path.display());
+        }
+        Ok(WorkDir(path.to_path_buf()))
+    }
+}
+
+impl Drop for WorkDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// Puts the local date and time in front of every line that is not empty.
@@ -91,23 +141,65 @@ mod tests {
         }
     }
 
-    #[test]
-    fn an_unreadable_zip_stops_the_run_before_anything_is_copied() {
-        let root = std::env::temp_dir().join(format!("sec-tools-badzip-{}", std::process::id()));
+    /// Run without upload on `<root>/in`, into `<root>/out`.
+    fn run_in(root: &Path, max: usize, dry_run: bool) -> (Result<()>, String) {
+        let opts = zipsort::PackOpts { out: root.join("out"), max, prefix: "batch".to_string(), dry_run };
+        let mut out = Vec::new();
+        let res = run(vec![root.join("in")], &opts, None, &mut out, &AtomicBool::new(false));
+        (res, String::from_utf8(out).unwrap())
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("sec-tools-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("in")).unwrap();
+        root
+    }
+
+    #[test]
+    fn a_book_with_too_many_images_is_split_before_it_is_packed() {
+        let root = temp("packsplit");
+        for (book, pages) in [("big", 5), ("small", 1)] {
+            std::fs::create_dir_all(root.join("in").join(book)).unwrap();
+            for page in 1..=pages {
+                std::fs::write(root.join("in").join(book).join(format!("{page}.png")), b"x").unwrap();
+            }
+        }
+        let (res, text) = run_in(&root, 2, true);
+        res.unwrap();
+        assert!(text.contains("4 zips, 6 images -> 3 folders") && !root.join("out").exists(), "{text}");
+
+        let (res, text) = run_in(&root, 2, false);
+        res.unwrap_or_else(|e| panic!("{e:#}\n{text}"));
+        assert!(text.contains("5 images, more than 2: split into 3 zips"), "{text}");
+        for zip in ["batch_001/big_1.zip", "batch_002/big_2.zip", "batch_003/big_3.zip", "batch_003/small.zip"] {
+            assert!(root.join("out").join(zip).exists(), "{zip}: {text}");
+        }
+        assert!(!root.join("out").join(WORK_DIR).exists(), "nothing temporary stays");
+        assert!(root.join("in/big/5.png").exists(), "the originals stay");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_temporary_folder_from_before_is_not_touched() {
+        let root = temp("leftover");
+        std::fs::write(root.join("in/1.png"), b"x").unwrap();
+        let old = root.join("out").join(WORK_DIR).join("old.zip");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, b"old").unwrap();
+        let (res, _) = run_in(&root, 300, false);
+        assert!(res.unwrap_err().to_string().contains("delete it and run again"));
+        assert!(old.exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_unreadable_zip_stops_the_run_before_anything_is_packed() {
+        let root = temp("badzip");
         std::fs::write(root.join("in/bad.zip"), b"no zip").unwrap();
-        let opts = zipsort::PackOpts {
-            inputs: vec![root.join("in")],
-            out: root.join("out"),
-            max: 300,
-            prefix: "batch".to_string(),
-            dry_run: false,
-        };
-        let mut out = Vec::new();
-        assert!(run(&opts, None, &mut out, &AtomicBool::new(false)).is_err());
-        let text = String::from_utf8(out).unwrap();
-        assert!(text.contains("] FAILED: cannot read") && text.contains("bad.zip"), "{text}");
+        let (res, text) = run_in(&root, 300, false);
+        assert!(res.is_err());
+        assert!(text.contains("] FAILED: ") && text.contains("bad.zip: not a valid zip"), "{text}");
         assert!(!root.join("out").exists());
         std::fs::remove_dir_all(&root).unwrap();
     }

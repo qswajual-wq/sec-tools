@@ -10,15 +10,13 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub struct PackOpts {
-    /// Zip files or directories containing zip files
-    pub inputs: Vec<PathBuf>,
     /// Destination directory; batch folders are created inside it
     pub out: PathBuf,
     /// Maximum total images allowed per folder
     pub max: usize,
     /// Prefix for generated folder names (batch_001, batch_002, ...)
     pub prefix: String,
-    /// Only print the plan, do not copy anything
+    /// Only print the plan, do not write anything
     pub dry_run: bool,
 }
 
@@ -48,22 +46,14 @@ pub fn run_count(inputs: &[PathBuf], out: &mut dyn Write, err: &mut dyn Write) -
     Ok(())
 }
 
-/// Copy zip files into batch folders, each holding at most `max` images.
-/// The originals stay where they are. Returns the copies, one list per batch
-/// folder (in a dry run: where they would be).
-pub fn run_pack(a: &PackOpts, out: &mut dyn Write) -> Result<Vec<Vec<PathBuf>>> {
+/// Move zips into batch folders, each holding at most `max` images. `zips`
+/// says how many images each one has. Returns where they are now, one list
+/// per batch folder (in a dry run: where they would be).
+pub fn run_pack(zips: Vec<(PathBuf, usize)>, a: &PackOpts, out: &mut dyn Write) -> Result<Vec<Vec<PathBuf>>> {
     if a.max == 0 {
         bail!("--max must be greater than 0");
     }
-    let zips = collect_zips(&a.inputs)?;
-    if zips.is_empty() {
-        bail!("no .zip files found");
-    }
-    // A zip that cannot be read ends the run before anything is copied.
-    let infos = zips
-        .iter()
-        .map(|z| Ok(ZipInfo { path: z.clone(), images: count_images(z).with_context(|| format!("cannot read {}", z.display()))? }))
-        .collect::<Result<Vec<_>>>()?;
+    let infos: Vec<ZipInfo> = zips.into_iter().map(|(path, images)| ZipInfo { path, images }).collect();
     let bins = pack(&infos, a.max);
     let mut batches = Vec::with_capacity(bins.len());
 
@@ -73,12 +63,12 @@ pub fn run_pack(a: &PackOpts, out: &mut dyn Write) -> Result<Vec<Vec<PathBuf>>> 
         let over = if b.total > a.max { "  (!) exceeds max, single zip too large" } else { "" };
         writeln!(out, "{}  [{} images, {} zips]{}", dir.display(), b.total, b.items.len(), over)?;
         for z in &b.items {
-            writeln!(out, "    {:>5}  {}", z.images, z.path.display())?;
+            writeln!(out, "    {:>5}  {}", z.images, z.path.file_name().unwrap_or_default().to_string_lossy())?;
         }
         if !a.dry_run {
             fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
         }
-        let mut copies = Vec::with_capacity(b.items.len());
+        let mut placed = Vec::with_capacity(b.items.len());
         for z in &b.items {
             let file_name = z.path.file_name().context("zip has no file name")?;
             let dest = dir.join(file_name);
@@ -86,11 +76,11 @@ pub fn run_pack(a: &PackOpts, out: &mut dyn Write) -> Result<Vec<Vec<PathBuf>>> 
                 if dest.exists() {
                     bail!("destination already exists: {}", dest.display());
                 }
-                copy_file(&z.path, &dest)?;
+                fs::rename(&z.path, &dest).with_context(|| format!("move into place: {}", dest.display()))?;
             }
-            copies.push(dest);
+            placed.push(dest);
         }
-        batches.push(copies);
+        batches.push(placed);
     }
 
     let total: usize = infos.iter().map(|z| z.images).sum();
@@ -102,7 +92,7 @@ pub fn run_pack(a: &PackOpts, out: &mut dyn Write) -> Result<Vec<Vec<PathBuf>>> 
         total,
         bins.len(),
         a.max,
-        if a.dry_run { "  [dry run, nothing copied]" } else { "" }
+        if a.dry_run { "  [dry run, nothing written]" } else { "" }
     )?;
     Ok(batches)
 }
@@ -207,19 +197,6 @@ fn pack(infos: &[ZipInfo], max: usize) -> Vec<Bin> {
     bins
 }
 
-/// Copy a zip, keeping its modification time. The original is left alone;
-/// a copy that fails halfway is removed so no broken zip stays behind.
-fn copy_file(from: &Path, to: &Path) -> Result<()> {
-    let res = fs::copy(from, to).and_then(|_| {
-        let modified = fs::metadata(from)?.modified()?;
-        fs::File::options().write(true).open(to)?.set_modified(modified)
-    });
-    if res.is_err() {
-        let _ = fs::remove_file(to);
-    }
-    res.with_context(|| format!("copy {} -> {}", from.display(), to.display()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,22 +218,25 @@ mod tests {
     }
 
     #[test]
-    fn copy_keeps_the_original_and_its_timestamp() {
-        let dir = std::env::temp_dir().join(format!("zipsort-copy-{}", std::process::id()));
+    fn moves_the_zips_into_their_folders_and_never_over_a_file() {
+        let dir = std::env::temp_dir().join(format!("zipsort-move-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        let (from, to) = (dir.join("a.zip"), dir.join("b.zip"));
-        fs::write(&from, b"zip bytes").unwrap();
-        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
-        fs::File::options().write(true).open(&from).unwrap().set_modified(old).unwrap();
+        let (a, b) = (dir.join("a.zip"), dir.join("b.zip"));
+        fs::write(&a, b"a").unwrap();
+        fs::write(&b, b"b").unwrap();
+        let opts = |dry_run| PackOpts { out: dir.join("out"), max: 300, prefix: "batch".to_string(), dry_run };
+        let zips = vec![(a.clone(), 200), (b.clone(), 150)];
+        let want = [vec![dir.join("out/batch_001/a.zip")], vec![dir.join("out/batch_002/b.zip")]];
+        assert_eq!(run_pack(zips.clone(), &opts(true), &mut Vec::new()).unwrap(), want);
+        assert!(a.exists() && !dir.join("out").exists(), "a dry run does nothing");
+        assert_eq!(run_pack(zips.clone(), &opts(false), &mut Vec::new()).unwrap(), want);
+        assert!(!a.exists() && fs::read(&want[0][0]).unwrap() == b"a");
 
-        copy_file(&from, &to).unwrap();
-        assert_eq!(fs::read(&from).unwrap(), b"zip bytes", "original must stay");
-        assert_eq!(fs::read(&to).unwrap(), b"zip bytes");
-        assert_eq!(fs::metadata(&to).unwrap().modified().unwrap(), old);
-
-        assert!(copy_file(&dir.join("missing.zip"), &dir.join("c.zip")).is_err());
-        assert!(!dir.join("c.zip").exists(), "a failed copy leaves nothing behind");
+        fs::write(&a, b"new").unwrap();
+        let err = run_pack(zips, &opts(false), &mut Vec::new()).unwrap_err();
+        assert!(err.to_string().contains("already exists"));
+        assert_eq!(fs::read(&want[0][0]).unwrap(), b"a");
         fs::remove_dir_all(&dir).unwrap();
     }
 

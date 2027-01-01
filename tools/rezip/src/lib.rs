@@ -69,9 +69,23 @@ struct Image {
     path: String,
 }
 
+/// What is different when the zips are made for `pack`.
+#[derive(Default)]
+struct Rules<'a> {
+    /// Most images in one zip; more are split over `name_1.zip`, `name_2.zip`, ...
+    max: Option<usize>,
+    /// The first item that fails ends the run.
+    strict: bool,
+    /// A folder that is no book, besides the output folder.
+    not: Option<&'a Path>,
+}
+
+/// A zip that was written, and how many images it holds.
+pub type Made = (PathBuf, usize);
+
 /// What happened to one item.
 enum Done {
-    Written(PathBuf),
+    Written(Vec<Made>),
     /// Why it was left alone.
     Skipped(String),
 }
@@ -80,7 +94,22 @@ enum Done {
 /// not hold up the others; the run then ends with an error. Returns the zips
 /// written (in a dry run: the zips that would be written).
 pub fn run_rezip(opts: &RezipOpts, out: &mut dyn Write, stop: &AtomicBool) -> Result<Vec<PathBuf>> {
-    let items = collect_items(opts, out)?;
+    Ok(rezip_all(opts, &Rules::default(), out, stop)?.into_iter().map(|(path, _)| path).collect())
+}
+
+/// Like `run_rezip`, but an item with more than `max` images becomes several
+/// zips in page order, like `split` makes them: `book_1.zip`, `book_2.zip`,
+/// ..., each holding `book/<images>`. The first item that fails ends the run.
+/// The folder `not` is left out when it is inside an input folder.
+pub fn run_rezip_split(opts: &RezipOpts, max: usize, not: &Path, out: &mut dyn Write, stop: &AtomicBool) -> Result<Vec<Made>> {
+    if max == 0 {
+        bail!("images per zip must be greater than 0");
+    }
+    rezip_all(opts, &Rules { max: Some(max), strict: true, not: Some(not) }, out, stop)
+}
+
+fn rezip_all(opts: &RezipOpts, rules: &Rules, out: &mut dyn Write, stop: &AtomicBool) -> Result<Vec<Made>> {
+    let items = collect_items(opts, rules.not, out)?;
     if items.is_empty() {
         bail!("no .zip files and no folders found");
     }
@@ -90,13 +119,14 @@ pub fn run_rezip(opts: &RezipOpts, out: &mut dyn Write, stop: &AtomicBool) -> Re
         if stop.load(AtomicOrdering::Relaxed) {
             bail!("stopped; the zips written so far are kept");
         }
-        match convert(item, opts, &mut taken, out, stop) {
-            Ok(Done::Written(dest)) => written.push(dest),
+        match convert(item, opts, rules.max, &mut taken, out, stop) {
+            Ok(Done::Written(made)) => written.extend(made),
             Ok(Done::Skipped(why)) => {
                 writeln!(out, "    skipped: {why}")?;
                 skipped.push((item.path(), why));
             }
             Err(e) if stop.load(AtomicOrdering::Relaxed) => return Err(e),
+            Err(e) if rules.strict => return Err(e.context(item.path().display().to_string())),
             Err(e) => {
                 let why = format!("{e:#}");
                 writeln!(out, "    FAILED: {why}")?;
@@ -130,9 +160,9 @@ pub fn run_rezip(opts: &RezipOpts, out: &mut dyn Write, stop: &AtomicBool) -> Re
 }
 
 /// The zips and folders to convert, in the order people would list them.
-fn collect_items(opts: &RezipOpts, out: &mut dyn Write) -> Result<Vec<Item>> {
+fn collect_items(opts: &RezipOpts, not: Option<&Path>, out: &mut dyn Write) -> Result<Vec<Item>> {
     // The output folder often sits inside the input folder; it is not a book.
-    let out_dir = fs::canonicalize(&opts.out).ok();
+    let no_books: Vec<PathBuf> = [Some(opts.out.as_path()), not].into_iter().flatten().filter_map(|d| fs::canonicalize(d).ok()).collect();
     let mut items = Vec::new();
     for input in &opts.inputs {
         if input.is_file() {
@@ -152,7 +182,7 @@ fn collect_items(opts: &RezipOpts, out: &mut dyn Write) -> Result<Vec<Item>> {
                 loose += usize::from(zipsort::is_image_entry(&name));
             } else if !name.starts_with('.')
                 && name != "__MACOSX"
-                && (out_dir.is_none() || fs::canonicalize(&path).ok() != out_dir)
+                && !fs::canonicalize(&path).is_ok_and(|p| no_books.contains(&p))
             {
                 found.push(Item::Folder(path));
             }
@@ -171,6 +201,7 @@ fn collect_items(opts: &RezipOpts, out: &mut dyn Write) -> Result<Vec<Item>> {
 fn convert(
     item: &Item,
     opts: &RezipOpts,
+    max: Option<usize>,
     taken: &mut HashSet<PathBuf>,
     out: &mut dyn Write,
     stop: &AtomicBool,
@@ -197,29 +228,50 @@ fn convert(
     images.sort_by(|a, b| natural_cmp(&a.path, &b.path));
     let (names, renamed) = flat_names(&images)?;
 
-    let dest = opts.out.join(format!("{name}.zip"));
-    if !taken.insert(dest.clone()) {
-        bail!("another zip or folder is also named {name}; rename one of them and run again");
+    let total = images.len();
+    let size = max.unwrap_or(total);
+    let parts: Vec<(PathBuf, &[Image], &[String])> = images
+        .chunks(size)
+        .zip(names.chunks(size))
+        .enumerate()
+        .map(|(i, (images, names))| {
+            let file = if size >= total { format!("{name}.zip") } else { format!("{name}_{}.zip", i + 1) };
+            (opts.out.join(file), images, names)
+        })
+        .collect();
+    for (dest, ..) in &parts {
+        if !taken.insert(dest.clone()) {
+            let stem = dest.file_stem().unwrap_or_default().to_string_lossy();
+            bail!("another zip or folder is also named {stem}; rename one of them and run again");
+        }
+        if dest.exists() {
+            return Ok(Done::Skipped(format!("{} already exists", dest.display())));
+        }
     }
-    if dest.exists() {
-        return Ok(Done::Skipped(format!("{} already exists", dest.display())));
+    if parts.len() > 1 {
+        writeln!(out, "    {total} images, more than {size}: split into {} zips", parts.len())?;
     }
-    writeln!(
-        out,
-        "    -> {}  {} images: {name}/{} .. {name}/{}{left_out}",
-        dest.display(),
-        images.len(),
-        names[0],
-        names[names.len() - 1]
-    )?;
+    for (i, (dest, images, names)) in parts.iter().enumerate() {
+        writeln!(
+            out,
+            "    -> {}  {} images: {name}/{} .. {name}/{}{}",
+            dest.display(),
+            images.len(),
+            names[0],
+            names[names.len() - 1],
+            if i == 0 { left_out.as_str() } else { "" }
+        )?;
+    }
     if renamed {
         writeln!(out, "    subfolder names were put before the image names, to keep the page order")?;
     }
     if !opts.dry_run {
         fs::create_dir_all(&opts.out).with_context(|| format!("create {}", opts.out.display()))?;
-        write_zip(archive.as_mut(), &images, &names, &name, &dest, stop)?;
+        for (dest, images, names) in &parts {
+            write_zip(archive.as_mut(), images, names, &name, dest, stop)?;
+        }
     }
-    Ok(Done::Written(dest))
+    Ok(Done::Written(parts.into_iter().map(|(dest, images, _)| (dest, images.len())).collect()))
 }
 
 fn list_zip<R: io::Read + io::Seek>(
@@ -486,6 +538,48 @@ mod tests {
             fs::read_dir(dir.join("out")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         made.sort();
         assert_eq!(made, ["twice.zip", "z.zip"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_has_too_many_images_is_split_in_page_order() {
+        let dir = temp("split");
+        make_zip(&dir.join("big.zip"), &["x/10.png", "x/2.png", "x/1.png", "x/3.png", "x/4.png"]);
+        make_files(&dir.join("chapters"), &["ch2/1.png", "ch1/1.png", "ch1/2.png"]);
+        make_zip(&dir.join("fits.zip"), &["1.png", "2.png"]);
+        make_files(&dir.join("sorted"), &["old/1.png"]);
+        let out = dir.join("sorted/__rezip");
+        let run = |dry_run| {
+            let opts = RezipOpts { inputs: vec![dir.clone()], out: out.clone(), dry_run };
+            run_rezip_split(&opts, 2, &dir.join("sorted"), &mut Vec::new(), &NEVER).unwrap()
+        };
+        let want = [("big_1", 2), ("big_2", 2), ("big_3", 1), ("chapters_1", 2), ("chapters_2", 1), ("fits", 2)]
+            .map(|(name, n)| (out.join(format!("{name}.zip")), n));
+        assert_eq!(run(true), want);
+        assert!(!out.exists(), "a dry run writes nothing");
+        assert_eq!(run(false), want);
+        assert_eq!(read_zip(&out.join("big_1.zip")), ["big/1.png = x/1.png", "big/2.png = x/2.png"]);
+        assert_eq!(read_zip(&out.join("big_3.zip")), ["big/10.png = x/10.png"]);
+        assert_eq!(read_zip(&out.join("chapters_2.zip")), ["chapters/ch2_1.png = ch2/1.png"]);
+        assert_eq!(read_zip(&out.join("fits.zip")).len(), 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn for_pack_the_first_failure_ends_the_run() {
+        let dir = temp("strict");
+        fs::write(dir.join("a.zip"), "not a zip").unwrap();
+        make_zip(&dir.join("b.zip"), &["1.png"]);
+        let opts = RezipOpts { inputs: vec![dir.clone()], out: dir.join("out"), dry_run: false };
+        let err = run_rezip_split(&opts, 300, &dir.join("out"), &mut Vec::new(), &NEVER).unwrap_err();
+        assert!(format!("{err:#}").contains("a.zip: not a valid zip"), "{err:#}");
+        assert!(!dir.join("out").exists());
+
+        // The first part of a book may not take the name of another book.
+        make_zip(&dir.join("a.zip"), &["1.png", "2.png"]);
+        make_zip(&dir.join("a_1.zip"), &["1.png"]);
+        let err = run_rezip_split(&opts, 1, &dir.join("out"), &mut Vec::new(), &NEVER).unwrap_err();
+        assert!(format!("{err:#}").contains("also named a_1"), "{err:#}");
         let _ = fs::remove_dir_all(&dir);
     }
 

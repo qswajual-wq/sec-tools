@@ -988,7 +988,7 @@ mod tests {
         assert_eq!(app.screen, Screen::Form);
         assert_eq!(app.cur_action().name, "pack");
         assert_eq!(app.cur_action().fields[0].label, "Refresh token", "the cookie comes first");
-        assert_eq!(app.values[5], "false", "pack copies files unless dry run is switched on");
+        assert_eq!(app.values[5], "false", "pack writes files unless dry run is switched on");
         assert_eq!(app.values[7], "65", "an hour and five minutes between two batches");
 
         // No upload here, whatever another test has saved meanwhile.
@@ -1062,11 +1062,8 @@ mod tests {
     fn pack_copies_and_says_so_when_no_cookie_was_given() {
         let root = std::env::temp_dir().join(format!("sec-tools-pack-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("in")).unwrap();
-        // An empty but valid zip: just the end-of-archive record.
-        let mut empty_zip = b"PK\x05\x06".to_vec();
-        empty_zip.resize(22, 0);
-        std::fs::write(root.join("in/a.zip"), empty_zip).unwrap();
+        std::fs::create_dir_all(root.join("in/a")).unwrap();
+        std::fs::write(root.join("in/a/1.png"), b"x").unwrap();
 
         let mut app = pack_form();
         app.values[0].clear();

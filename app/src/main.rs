@@ -110,24 +110,26 @@ enum MangaCmd {
         #[arg(required = true)]
         inputs: Vec<PathBuf>,
     },
-    /// Copy zip files into batch folders, each holding at most --max images
+    /// Bring zips and folders of images into one shape like `rezip`, splitting
+    /// those with more than --max images like `split`, and sort the new zips
+    /// into batch folders of at most --max images. The originals stay
     Pack {
-        /// Zip files or directories containing zip files
+        /// Zip files, or folders whose zips and image folders are all packed
         #[arg(required = true)]
         inputs: Vec<PathBuf>,
         /// Destination directory; batch folders are created inside it
         #[arg(short, long)]
         out: PathBuf,
-        /// Maximum total images allowed per folder
+        /// Most images per batch folder, and so per zip
         #[arg(short, long, default_value_t = 300)]
         max: usize,
         /// Prefix for generated folder names (batch_001, batch_002, ...)
         #[arg(long, default_value = "batch")]
         prefix: String,
-        /// Only print the plan, do not copy anything
+        /// Only print the plan, write nothing
         #[arg(long)]
         dry_run: bool,
-        /// Upload the copies to ichigo.moe afterwards and download the
+        /// Upload the new zips to ichigo.moe afterwards and download the
         /// translations into <out>/translated. The refresh token is read from $ICHIGO_ACCESS_COOKIE, then the one saved by an earlier
         /// run, or asked for
         #[arg(long)]
@@ -229,7 +231,7 @@ fn main() -> Result<()> {
         Some(Cmd::Manga { cmd }) => match cmd {
             MangaCmd::Count { inputs } => zipsort::run_count(&inputs, &mut out, &mut err),
             MangaCmd::Pack { inputs, out: dest, max, prefix, dry_run, upload, lang, wait, move_to } => {
-                // Asked before anything is copied.
+                // Asked before anything is written.
                 let upload = if upload {
                     let dest = move_to.or_else(|| pack::done_dir().map(PathBuf::from));
                     Some(ask_cookie(&lang, wait)?.move_to(dest)?)
@@ -237,7 +239,8 @@ fn main() -> Result<()> {
                     None
                 };
                 pack::run(
-                    &zipsort::PackOpts { inputs, out: dest, max, prefix, dry_run },
+                    inputs,
+                    &zipsort::PackOpts { out: dest, max, prefix, dry_run },
                     upload.as_ref(),
                     &mut out,
                     &NEVER,

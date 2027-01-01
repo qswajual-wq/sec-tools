@@ -378,13 +378,16 @@ const COUNT: Action = Action {
 
 const PACK: Action = Action {
     name: "pack",
-    desc: "Copy zips into capped batch folders, then translate them on ichigo.moe",
+    desc: "Rezip (splitting big ones), sort into batch folders, translate on ichigo.moe",
     fields: &[
         Field {
-            help: "refresh_token_cookie of your ichigo.moe login, to translate and download. Empty: copy only. Paste replaces it",
+            help: "refresh_token_cookie of your ichigo.moe login, to translate and download. Empty: pack only. Paste replaces it",
             ..COOKIE
         },
-        INPUT,
+        Field {
+            help: "A zip, or a folder: every zip and every folder of images directly inside it is packed. The originals stay",
+            ..INPUT
+        },
         Field {
             label: "Output",
             help: "Destination directory; batch folders are created inside it",
@@ -394,7 +397,7 @@ const PACK: Action = Action {
         },
         Field {
             label: "Max images",
-            help: "Maximum total images allowed per folder",
+            help: "Most images per batch folder; a zip or folder with more is split into <name>_1.zip, <name>_2.zip, ...",
             kind: Kind::Text,
             default: "300",
             saved: None,
@@ -408,7 +411,7 @@ const PACK: Action = Action {
         },
         Field {
             label: "Dry run",
-            help: "Off: copy the zip files (originals stay). On: only show the plan",
+            help: "Off: make the new zips (originals stay). On: only show the plan",
             kind: Kind::Toggle,
             default: "false",
             saved: None,
@@ -424,20 +427,20 @@ const PACK: Action = Action {
         },
     ],
     run: Run::Live(|v, out, stop| {
+        let input = path(&v[1], "Input")?;
         let opts = zipsort::PackOpts {
-            inputs: vec![path(&v[1], "Input")?],
             out: path(&v[2], "Output")?,
             max: v[3].trim().parse().context("Max images must be a whole number")?,
             prefix: v[4].trim().to_string(),
             dry_run: v[5] == "true",
         };
-        // Checked before anything is copied.
+        // Checked before anything is written.
         let upload = match v[0].trim() {
             "" => None,
             cookie => Some(upload_opts(cookie, &v[6], &v[7], out)?.move_to(optional_path(&v[8]))?),
         };
         let shared = RefCell::new(out);
-        crate::pack::run(&opts, upload.as_ref(), &mut Shared(&shared), stop)?;
+        crate::pack::run(vec![input], &opts, upload.as_ref(), &mut Shared(&shared), stop)?;
         if upload.is_none() {
             writeln!(shared.borrow_mut(), "\nNo refresh token given: nothing uploaded.")?;
         }
