@@ -242,7 +242,7 @@ fn main() -> Result<()> {
                     inputs,
                     &zipsort::PackOpts { out: dest, max, prefix, dry_run },
                     upload.as_ref(),
-                    &mut out,
+                    &mut pack::Console::new(&mut out, io::stdout().is_terminal()),
                     &NEVER,
                 )
             }

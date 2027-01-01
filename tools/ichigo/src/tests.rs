@@ -313,8 +313,8 @@ fn uploads_in_chunks_waits_for_the_job_and_skips_the_zip_next_time() {
     let (text, res) = run(&base, ACCESS, &zips);
     res.unwrap_or_else(|e| panic!("{e:#}\n{text}"));
     assert!(text.contains("[1/1] batch_001/a.zip  (2.4 KB)"), "{text}");
-    assert!(text.contains("uploading 100%"), "{text}");
-    assert!(text.contains("translating 2/4"), "{text}");
+    assert!(text.contains("uploading 100%\n"), "{text}");
+    assert!(text.contains("uploading 40%\r") && text.contains("translating 2/4\r"), "progress is replaced by what comes next: {text:?}");
     assert!(text.contains("done: 4 of 4 images translated (job job-1)"), "{text}");
     assert!(text.contains("1 translated, 0 uploaded earlier, 0 failed, 0 left"), "{text}");
     {

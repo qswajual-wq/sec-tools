@@ -123,10 +123,14 @@ const MAX_LIVE_LINES: usize = 2000;
 struct Live {
     lines: Receiver<LiveMsg>,
     stop: Arc<AtomicBool>,
+    /// The last line shown is progress: the next one takes its place.
+    passing: bool,
 }
 
 enum LiveMsg {
     Line(String),
+    /// A line of progress, which ended in `\r`.
+    Progress(String),
     Done { ok: bool },
 }
 
@@ -139,11 +143,11 @@ struct LineSender {
 impl Write for LineSender {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.partial.extend_from_slice(buf);
-        while let Some(end) = self.partial.iter().position(|b| *b == b'\n') {
+        while let Some(end) = self.partial.iter().position(|b| matches!(b, b'\n' | b'\r')) {
             let line: Vec<u8> = self.partial.drain(..=end).collect();
             let text = String::from_utf8_lossy(&line[..end]).into_owned();
             // The UI may have gone away; the action then just runs to its stop.
-            let _ = self.tx.send(LiveMsg::Line(text));
+            let _ = self.tx.send(if line[end] == b'\r' { LiveMsg::Progress(text) } else { LiveMsg::Line(text) });
         }
         Ok(buf.len())
     }
@@ -352,7 +356,7 @@ impl App {
                 self.output.clear();
                 self.ok = true;
                 self.follow = true;
-                self.live = Some(Live { lines, stop });
+                self.live = Some(Live { lines, stop, passing: false });
             }
         }
         if self.cur_tool().name == "auth" {
@@ -363,11 +367,20 @@ impl App {
 
     /// Take in what the running action has written since the last call.
     fn pump_live(&mut self) {
-        let Some(live) = &self.live else { return };
+        let Some(live) = &mut self.live else { return };
         let mut finished = None;
         while let Ok(msg) = live.lines.try_recv() {
+            let progress = matches!(msg, LiveMsg::Progress(_));
             match msg {
-                LiveMsg::Line(line) => self.output.push(line),
+                LiveMsg::Line(line) | LiveMsg::Progress(line) if live.passing => {
+                    live.passing = progress;
+                    self.output.pop();
+                    self.output.push(line);
+                }
+                LiveMsg::Line(line) | LiveMsg::Progress(line) => {
+                    live.passing = progress;
+                    self.output.push(line);
+                }
                 LiveMsg::Done { ok } => finished = Some(ok),
             }
         }
@@ -1075,6 +1088,21 @@ mod tests {
         assert!(root.join("out/batch_001/a.zip").exists());
         assert!(app.output.iter().any(|l| l.contains("No refresh token given: nothing uploaded.")), "{:?}", app.output);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn progress_stays_on_one_line() {
+        let mut app = pack_form();
+        app.output.clear();
+        let (tx, lines) = std::sync::mpsc::channel();
+        app.live = Some(Live { lines, stop: Arc::new(AtomicBool::new(false)), passing: false });
+        let mut out = LineSender { tx, partial: Vec::new() };
+        write!(out, "a.zip\n10%\r20%\r").unwrap();
+        app.pump_live();
+        assert_eq!(app.output, ["a.zip", "20%"]);
+        write!(out, "100%\ntranslating\rdone\nb.zip\n").unwrap();
+        app.pump_live();
+        assert_eq!(app.output, ["a.zip", "100%", "done", "b.zip"]);
     }
 
     #[test]

@@ -314,7 +314,8 @@ fn site() -> Result<String> {
 /// into the folder set in `opts`, if any. Zips that
 /// an earlier run already uploaded are skipped. The zips of one folder form a
 /// batch; between two batches the upload pauses for the time set in `opts`.
-/// The first zip that fails ends the run.
+/// The first zip that fails ends the run. A line of progress ends in `\r`
+/// instead of `\n`: the next line is meant to take its place.
 pub fn run_upload(zips: &[PathBuf], opts: &UploadOpts, out: &mut dyn Write, stop: &AtomicBool) -> Result<()> {
     drop_if_refused(upload_all(&site()?, Duration::from_secs(1), zips, opts, out, stop))
 }
@@ -425,11 +426,10 @@ fn upload_all(
     Ok(())
 }
 
-/// Wait out the pause between two batches, saying now and then how much is
-/// left. False when the user asked to stop meanwhile.
+/// Wait out the pause between two batches, counting down the minutes. False when the user asked to stop meanwhile.
 fn pause_between(wait: Duration, next: &str, out: &mut dyn Write, stop: &AtomicBool) -> Result<bool> {
     writeln!(out, "Waiting {} before {next}: the pause between two batches.", span(wait))?;
-    const NOTE: u64 = 600;
+    const NOTE: u64 = 60;
     let end = Instant::now() + wait;
     let mut noted = wait.as_secs().saturating_sub(1) / NOTE;
     loop {
@@ -443,7 +443,7 @@ fn pause_between(wait: Duration, next: &str, out: &mut dyn Write, stop: &AtomicB
         let step = left.as_secs() / NOTE;
         if step < noted {
             noted = step;
-            writeln!(out, "    {} left", span(Duration::from_secs((step + 1) * NOTE)))?;
+            write!(out, "    {} left\r", span(Duration::from_secs((step + 1) * NOTE)))?;
         }
         std::thread::sleep(left.min(Duration::from_millis(200)));
     }
@@ -882,7 +882,7 @@ impl Client {
             match self.upload(zip, lang, out, stop) {
                 Err(Fail::Busy) => {
                     let secs = waits[busy.min(waits.len() - 1)];
-                    writeln!(out, "    the site is still working on other uploads of this account; next try in {secs}s")?;
+                    write!(out, "    the site is still working on other uploads of this account; next try in {secs}s\r")?;
                     busy += 1;
                     self.pause(secs, stop)?;
                 }
@@ -949,9 +949,11 @@ impl Client {
                         good = 0;
                     }
                     let pct = (n.min(size) * 100 / size) as u32;
-                    if pct >= shown + 10 || pct == 100 {
+                    if pct > shown {
                         shown = pct;
-                        writeln!(out, "    uploading {pct}%")?;
+                        // The last one stays, so the log tells when the upload was done.
+                        let end = if pct == 100 { '\n' } else { '\r' };
+                        write!(out, "    uploading {pct}%{end}")?;
                     }
                 }
                 None => {
@@ -1029,7 +1031,7 @@ impl Client {
         let dir = to.parent().context("bad download path")?;
         fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
         let part = to.with_extension("zip.part");
-        writeln!(out, "    downloading")?;
+        write!(out, "    downloading\r")?;
         let mut attempt = 1;
         let res = loop {
             match self.download_once(job, &part, out, stop) {
@@ -1141,13 +1143,12 @@ impl Client {
         let (mut gone, mut failed) = (0, 0);
         let mut shown = (String::new(), 0);
         loop {
-            let tenth = (job.done * 10).checked_div(job.total).unwrap_or(0);
-            if shown != (job.status.clone(), tenth) {
-                shown = (job.status.clone(), tenth);
+            if shown != (job.status.clone(), job.done) {
+                shown = (job.status.clone(), job.done);
                 if !job.finished() {
                     match job.total {
-                        0 => writeln!(out, "    {}", job.status)?,
-                        total => writeln!(out, "    {} {}/{total}", job.status, job.done)?,
+                        0 => write!(out, "    {}\r", job.status)?,
+                        total => write!(out, "    {} {}/{total}\r", job.status, job.done)?,
                     }
                 }
             }

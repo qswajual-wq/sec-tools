@@ -198,8 +198,8 @@ không hiện trên màn hình và không xuất hiện trong danh sách tiến 
 
 Các zip trong cùng một folder là một batch. Upload xong batch này, tool nghỉ rồi
 mới upload batch kế tiếp: mặc định **65 phút** (1 tiếng 5 phút), đổi ở ô
-**Wait (min)** hoặc `--wait <số phút>`. Trong lúc nghỉ, cứ 10 phút tool in thời
-gian còn lại; màn hình phải để mở cho tới khi xong hết.
+**Wait (min)** hoặc `--wait <số phút>`. Trong lúc nghỉ, tool đếm ngược số
+phút còn lại trên một dòng; màn hình phải để mở cho tới khi xong hết.
 
 #### Chuyển bản dịch sang thư mục khác
 
@@ -212,7 +212,8 @@ tool dừng, file vừa tải vẫn còn trong `translated`.
 
 #### Khi chạy
 
-Mỗi zip in tiến độ upload, trạng thái dịch và mã job. Dịch xong, tool tự tải bản
+Mỗi zip in tiến độ upload, trạng thái dịch và mã job. Phần trăm và số ảnh đã dịch
+được cập nhật tại chỗ trên một dòng (ghi ra file thì các dòng này được bỏ đi). Dịch xong, tool tự tải bản
 dịch về (như bấm Download trên trang) vào `<Output>/translated/<batch>/`, tên
 `<ngôn ngữ>-<tên zip>`, ví dụ `sorted/translated/batch_001/vi-naruto.zip`. File
 đã có sẵn không bị ghi đè: bản mới có thêm ` (2)`. Tải lỗi thì tool dừng; bản
