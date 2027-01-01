@@ -1015,7 +1015,7 @@ mod tests {
         assert_eq!(app.cur_action().name, "pack");
         assert_eq!(app.cur_action().fields[0].label, "Refresh token", "the cookie comes first");
         assert_eq!(app.values[5], "false", "pack writes files unless dry run is switched on");
-        assert_eq!(app.values[7], "65", "an hour and five minutes between two batches");
+        assert_eq!(app.values[7], "62", "an hour and two minutes between two batches");
 
         // No upload here, whatever another test has saved meanwhile.
         app.values[0].clear();

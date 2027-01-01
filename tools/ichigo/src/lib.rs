@@ -28,7 +28,7 @@ pub const URL_ENV: &str = "SEC_TOOLS_ICHIGO_URL";
 pub const COOKIE_ENV: &str = "ICHIGO_ACCESS_COOKIE";
 pub const DEFAULT_LANG: &str = "vi";
 /// Minutes between the end of one batch folder and the start of the next.
-pub const DEFAULT_WAIT_MINUTES: u64 = 65;
+pub const DEFAULT_WAIT_MINUTES: u64 = 62;
 
 /// Written next to uploaded zips, so a second run does not upload them again.
 const MARKER: &str = ".ichigo-uploaded";

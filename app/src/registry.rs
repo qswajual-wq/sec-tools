@@ -188,7 +188,7 @@ const WAIT: Field = Field {
     label: "Wait (min)",
     help: "Minutes to pause after the zips of one batch folder before uploading the next batch. 0: no pause",
     kind: Kind::Text,
-    default: "65",
+    default: "62",
     saved: None,
 };
 
