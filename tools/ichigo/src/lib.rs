@@ -27,7 +27,7 @@ pub const URL_ENV: &str = "SEC_TOOLS_ICHIGO_URL";
 /// Where the command line looks for the access cookie before asking for it.
 pub const COOKIE_ENV: &str = "ICHIGO_ACCESS_COOKIE";
 pub const DEFAULT_LANG: &str = "vi";
-/// Minutes between the end of one batch folder and the start of the next.
+/// Minutes from the start of one batch folder to the start of the next.
 pub const DEFAULT_WAIT_MINUTES: u64 = 62;
 
 /// Written next to uploaded zips, so a second run does not upload them again.
@@ -77,8 +77,8 @@ pub struct UploadOpts {
 impl UploadOpts {
     /// `cookie` may be the bare refresh token or access cookie, either one
     /// with its name in front, or the whole `Cookie:` header copied from the
-    /// browser. Without the refresh token nothing can be renewed. `gap` is how long to wait
-    /// after the zips of one folder before uploading those of the next.
+    /// browser. Without the refresh token nothing can be renewed. `gap` is the time
+    /// from the first upload of one folder to the first of the next.
     pub fn new(cookie: &str, lang: &str, gap: Duration) -> Result<Self> {
         let lang = lang.trim();
         let lang = if lang.is_empty() { DEFAULT_LANG } else { lang };
@@ -313,7 +313,8 @@ fn site() -> Result<String> {
 /// folders, named like the site names them: `vi-name.zip`, and from there
 /// into the folder set in `opts`, if any. Zips that
 /// an earlier run already uploaded are skipped. The zips of one folder form a
-/// batch; between two batches the upload pauses for the time set in `opts`.
+/// batch; the next batch starts no sooner than the time set in `opts` after
+/// the first upload of the one before.
 /// The first zip that fails ends the run. A line of progress ends in `\r`
 /// instead of `\n`: the next line is meant to take its place.
 pub fn run_upload(zips: &[PathBuf], opts: &UploadOpts, out: &mut dyn Write, stop: &AtomicBool) -> Result<()> {
@@ -333,35 +334,42 @@ fn upload_all(
         bail!("no .zip files to upload");
     }
     let mut client = Client::new(base, opts, tick);
+    let out = &mut Countdown { out, line: Vec::new(), until: None };
     let host = base.split("://").nth(1).unwrap_or(base);
     writeln!(out, "Uploading {} zips to {host}, translating to {}. One at a time.", zips.len(), opts.lang)?;
 
     let (mut uploaded, mut before, mut failed) = (0, 0, 0);
     let mut fatal = None;
-    // The folder being worked on, when the last upload in it ended, and the
-    // same for the folders before it: the pause counts from there.
+    // The folder being worked on, when its first upload in this run started,
+    // when an earlier run uploaded to it, and the time the pause counts from:
+    // the start of the folder before.
     let mut folder = None;
-    let (mut ended, mut earlier): (Option<SystemTime>, Option<SystemTime>) = (None, None);
+    let (mut started, mut old, mut earlier): (Option<SystemTime>, Option<SystemTime>, Option<SystemTime>) = (None, None, None);
     for (i, zip) in zips.iter().enumerate() {
         if stop.load(Ordering::Relaxed) {
             break;
         }
         if folder != zip.parent() {
             folder = zip.parent();
-            earlier = earlier.max(ended.take());
+            out.until = None;
+            earlier = earlier.max(started.take().or(old.take()));
+            old = None;
         }
         let label = label(zip);
         if let Some(job) = uploaded_before(zip) {
             writeln!(out, "[{}/{}] {label}: already uploaded (job {job}), skipped", i + 1, zips.len())?;
             before += 1;
             // An earlier run did it; the list of uploads was last written then.
-            ended = ended.max(fs::metadata(marker(zip)).and_then(|m| m.modified()).ok());
+            old = old.max(fs::metadata(marker(zip)).and_then(|m| m.modified()).ok());
             continue;
         }
         let since = earlier.take().and_then(|t| t.elapsed().ok()).unwrap_or(Duration::MAX);
         if since < opts.gap && !pause_between(opts.gap - since, &batch_name(zip), out, stop)? {
             break;
         }
+        let begin = *started.get_or_insert_with(SystemTime::now);
+        let more = zips[i + 1..].iter().any(|z| z.parent() != folder);
+        out.until = (more && !opts.gap.is_zero()).then(|| begin + opts.gap);
         let size = fs::metadata(zip).map(|m| m.len()).unwrap_or(0);
         writeln!(out, "[{}/{}] {label}  ({})", i + 1, zips.len(), human(size))?;
         let stopped_at = format!("stopped at [{}/{}] {label}", i + 1, zips.len());
@@ -375,7 +383,6 @@ fn upload_all(
             }
             Ok(job) => {
                 uploaded += 1;
-                ended = Some(SystemTime::now());
                 let part = if job.status == "complete" { "" } else { "only " };
                 writeln!(out, "    done: {part}{} of {} images translated (job {})", job.done, job.total, job.id)?;
                 match client.download(&job.id, zip, &opts.lang, out, stop) {
@@ -412,6 +419,7 @@ fn upload_all(
         }
     }
 
+    out.until = None;
     let left = zips.len() - uploaded - before - failed;
     writeln!(out)?;
     writeln!(out, "{uploaded} translated, {before} uploaded earlier, {failed} failed, {left} left")?;
@@ -426,9 +434,42 @@ fn upload_all(
     Ok(())
 }
 
+/// What stands before the time left, at the end of a line.
+pub const COUNTDOWN: &str = "  | next batch ";
+
+/// Adds to every line how long it is until the next batch may start, while
+/// there is one.
+struct Countdown<'a> {
+    out: &'a mut dyn Write,
+    line: Vec<u8>,
+    until: Option<SystemTime>,
+}
+
+impl Write for Countdown<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        for part in buf.split_inclusive(|b| matches!(b, b'\n' | b'\r')) {
+            self.line.extend_from_slice(part);
+            let Some(end) = self.line.pop_if(|b| matches!(b, b'\n' | b'\r')) else { continue };
+            let mut line = std::mem::take(&mut self.line);
+            if let Some(until) = self.until.filter(|_| !line.is_empty()) {
+                let left = until.duration_since(SystemTime::now()).unwrap_or_default();
+                let when = if left.is_zero() { "right after this one".to_string() } else { format!("in {}", span(left)) };
+                line.extend(format!("{COUNTDOWN}{when}").bytes());
+            }
+            line.push(end);
+            self.out.write_all(&line)?;
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.out.flush()
+    }
+}
+
 /// Wait out the pause between two batches, counting down the minutes. False when the user asked to stop meanwhile.
 fn pause_between(wait: Duration, next: &str, out: &mut dyn Write, stop: &AtomicBool) -> Result<bool> {
-    writeln!(out, "Waiting {} before {next}: the pause between two batches.", span(wait))?;
+    writeln!(out, "Waiting {} before {next}, counted from the start of the batch before.", span(wait))?;
     const NOTE: u64 = 60;
     let end = Instant::now() + wait;
     let mut noted = wait.as_secs().saturating_sub(1) / NOTE;
@@ -1141,15 +1182,12 @@ impl Client {
     fn wait_for(&mut self, mut job: Job, out: &mut dyn Write, stop: &AtomicBool) -> Result<Job, Fail> {
         let path = format!("{API}/get?jobId={}", job.id);
         let (mut gone, mut failed) = (0, 0);
-        let mut shown = (String::new(), 0);
         loop {
-            if shown != (job.status.clone(), job.done) {
-                shown = (job.status.clone(), job.done);
-                if !job.finished() {
-                    match job.total {
-                        0 => write!(out, "    {}\r", job.status)?,
-                        total => write!(out, "    {} {}/{total}\r", job.status, job.done)?,
-                    }
+            // Again on every look, so that the time in the line stays right.
+            if !job.finished() {
+                match job.total {
+                    0 => write!(out, "    {}\r", job.status)?,
+                    total => write!(out, "    {} {}/{total}\r", job.status, job.done)?,
                 }
             }
             if job.finished() {

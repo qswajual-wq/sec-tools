@@ -140,7 +140,7 @@ enum MangaCmd {
         /// Language to translate into, with --upload
         #[arg(long, default_value = ichigo::DEFAULT_LANG)]
         lang: String,
-        /// With --upload: minutes to pause after one batch before the next
+        /// With --upload: minutes from the start of one batch to the start of the next
         #[arg(long, default_value_t = ichigo::DEFAULT_WAIT_MINUTES)]
         wait: u64,
         /// With --upload: existing folder each translated zip is moved to once

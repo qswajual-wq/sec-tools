@@ -581,14 +581,61 @@ fn two_batches(test: &str) -> (PathBuf, Vec<PathBuf>) {
 fn pauses_between_two_batches_but_not_inside_one() {
     let (base, state) = site(Site { chunk: 4096, ..Site::default() });
     let (root, zips) = two_batches("gap");
-    let gap = Duration::from_millis(1500);
+    // Long enough that the first batch is done well before, on a busy machine too.
+    let gap = Duration::from_secs(6);
     let started = Instant::now();
     let (text, res) = run_with_gap(&base, ACCESS, &zips, gap);
     res.unwrap_or_else(|e| panic!("{e:#}\n{text}"));
     assert!(started.elapsed() >= gap, "the second batch starts only after the pause");
     assert_eq!(text.matches("Waiting").count(), 1, "{text}");
-    let (wait, second, third) = (text.find("Waiting 1 s before batch_002").unwrap(), text.find("[2/3]").unwrap(), text.find("[3/3]").unwrap());
-    assert!(second < wait && wait < third, "{text}");
+    let (wait, second, third) = (text.find("Waiting ").unwrap(), text.find("[2/3]").unwrap(), text.find("[3/3]").unwrap());
+    assert!(second < wait && wait < third && text.contains(" s before batch_002, counted from the start"), "{text}");
+    assert_eq!(state.lock().unwrap().files.len(), 3);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn every_line_of_a_batch_tells_the_time_to_the_next() {
+    let (base, _) = site(Site { chunk: 4096, ..Site::default() });
+    let (root, zips) = two_batches("countdown");
+    let stop = AtomicBool::new(false);
+    let mut out = Vec::new();
+    let opts = UploadOpts { file: None, ..UploadOpts::new(ACCESS, "vi", Duration::from_secs(3600)).unwrap() };
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            // Stop once it waits for the second batch.
+            while fs::read_to_string(root.join("batch_001").join(MARKER)).map_or(0, |t| t.lines().count()) < 2 {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            std::thread::sleep(Duration::from_secs(2));
+            stop.store(true, Ordering::Relaxed);
+        });
+        upload_all(&base, Duration::from_millis(1), &zips, &opts, &mut out, &stop).unwrap();
+    });
+    let text = String::from_utf8(out).unwrap();
+    for start in ["[1/3]", "[2/3]", "    uploading 100%", "    translating 2/4", "    done: 4 of 4"] {
+        let line = text.split(['\n', '\r']).find(|l| l.starts_with(start)).unwrap();
+        assert!(line.contains("  | next batch in 1 h 00 min"), "{line}");
+    }
+    assert!(text.contains("2 translated, 0 uploaded earlier, 0 failed, 1 left\n"), "{text}");
+    fs::remove_dir_all(&root).unwrap();
+
+    let mut raw = Vec::new();
+    let mut late = Countdown { out: &mut raw, line: Vec::new(), until: Some(SystemTime::now() - Duration::from_secs(1)) };
+    write!(late, "a\n\n").unwrap();
+    late.until = None;
+    writeln!(late, "b").unwrap();
+    assert_eq!(String::from_utf8(raw).unwrap(), "a  | next batch right after this one\n\nb\n");
+}
+
+#[test]
+fn the_pause_counts_from_the_start_of_a_batch() {
+    let (base, state) = site(Site { chunk: 4096, ..Site::default() });
+    let (root, zips) = two_batches("gap-start");
+    // The first batch takes longer than this, so nothing is left to wait for.
+    let (text, res) = run_with_gap(&base, ACCESS, &zips, Duration::from_millis(20));
+    res.unwrap_or_else(|e| panic!("{e:#}\n{text}"));
+    assert!(!text.contains("Waiting"), "{text}");
     assert_eq!(state.lock().unwrap().files.len(), 3);
     fs::remove_dir_all(&root).unwrap();
 }

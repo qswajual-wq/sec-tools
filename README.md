@@ -145,7 +145,7 @@ batch, từng zip.
 - Trong giao diện terminal: ô đầu tiên của form `pack` là **Refresh token**. Dán
   `refresh_token_cookie` của phiên đăng nhập ichigo.moe vào đó (ô này che nội
   dung, chỉ hiện số ký tự). Để trống thì `pack` chỉ xếp, không upload. Ô
-  **Language** là ngôn ngữ đích, mặc định `vi`. Ô **Wait (min)** là số phút nghỉ
+  **Language** là ngôn ngữ đích, mặc định `vi`. Ô **Wait (min)** là số phút
   giữa hai batch, mặc định `62`.
   Ô **Move to** là thư mục nhận bản dịch sau khi tải về.
 - Dòng lệnh: thêm `--upload` (và `--lang en`, `--wait 90`, `--move-to <thư mục>`
@@ -199,9 +199,12 @@ không hiện trên màn hình và không xuất hiện trong danh sách tiến 
 
 #### Nghỉ giữa hai batch
 
-Các zip trong cùng một folder là một batch. Upload xong batch này, tool nghỉ rồi
-mới upload batch kế tiếp: mặc định **62 phút** (1 tiếng 2 phút), đổi ở ô
-**Wait (min)** hoặc `--wait <số phút>`. Trong lúc nghỉ, tool đếm ngược số
+Các zip trong cùng một folder là một batch. Batch kế tiếp bắt đầu sau batch trước
+ít nhất **62 phút** (1 tiếng 2 phút), **tính từ lúc batch trước bắt đầu upload**, không
+phải từ lúc xong. Ví dụ batch trước upload lúc 14:00, dịch xong lúc 14:40 thì 15:02
+chạy tiếp; nếu 15:10 mới xong thì chạy tiếp ngay. Đổi số phút ở ô **Wait (min)** hoặc
+`--wait <số phút>`. Trong lúc chạy một batch, mỗi dòng log có kèm
+thời gian còn lại, vd. `| next batch in 45 min`. Trong lúc nghỉ, tool đếm ngược số
 phút còn lại trên một dòng; màn hình phải để mở cho tới khi xong hết.
 
 #### Chuyển bản dịch sang thư mục khác

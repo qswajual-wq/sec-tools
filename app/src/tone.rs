@@ -15,7 +15,8 @@ pub enum Tone {
 /// Judged by how the tools begin (and end) such lines, not by words anywhere
 /// in them: a file may well be called `error.zip`.
 pub fn of(line: &str) -> Tone {
-    let text = without_time(line).trim();
+    let text = without_time(line);
+    let text = text.rsplit_once(ichigo::COUNTDOWN).map_or(text, |(text, _)| text).trim();
     let starts = |words: &[&str]| words.iter().any(|w| text.starts_with(w));
     let ends = |words: &[&str]| words.iter().any(|w| text.ends_with(w));
     if ends(&["(will retry)", "; trying again"])
@@ -71,6 +72,7 @@ mod tests {
             "    skipped: no images",
             "Skipped (1):",
             "[01/01 14:03:22]     download failed (timeout); trying again",
+            "[01/01 14:03:22]     download failed (timeout); trying again  | next batch in 45 min",
             "cannot move a.zip yet: in use (will retry)",
             "    done: only 3 of 4 images translated (job j)",
         ] {

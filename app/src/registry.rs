@@ -183,7 +183,7 @@ const COOKIE: Field = Field {
 
 const WAIT: Field = Field {
     label: "Wait (min)",
-    help: "Minutes to pause after the zips of one batch folder before uploading the next batch. 0: no pause",
+    help: "Minutes from the first upload of one batch folder to the first of the next. 0: no pause",
     kind: Kind::Text,
     default: "62",
     saved: None,
