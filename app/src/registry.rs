@@ -61,21 +61,18 @@ pub enum Kind {
     Folder,
     /// A folder or a .zip file: typed in, or picked in the folder browser (Ctrl-O).
     FolderOrZip,
-    /// An image file: typed in, or picked in the folder browser (Ctrl-O).
-    Image,
 }
 
 impl Kind {
     /// The value is a path, which the folder browser can fill in.
     pub fn is_path(self) -> bool {
-        matches!(self, Kind::Folder | Kind::FolderOrZip | Kind::Image)
+        matches!(self, Kind::Folder | Kind::FolderOrZip)
     }
 
     /// Extensions of the files the folder browser offers.
     pub fn files(self) -> &'static [&'static str] {
         match self {
             Kind::FolderOrZip => &["zip"],
-            Kind::Image => imgdiff::EXTENSIONS,
             _ => &[],
         }
     }
@@ -94,9 +91,9 @@ static TOOLS: &[Tool] = &[MANGA, QUIZ, AUTH];
 
 const MANGA: Tool = Tool {
     name: "manga",
-    desc: "Manga zips: count images, pack into batches and translate, compare images, find duplicates",
-    // `split`, `rezip` and `watch` are on the command line only.
-    actions: &[COUNT, PACK, COMPARE, DUPES],
+    desc: "Manga zips: count images, pack into batches and translate, find duplicates",
+    // `compare`, `split`, `rezip` and `watch` are on the command line only.
+    actions: &[COUNT, PACK, DUPES],
 };
 
 const QUIZ: Tool = Tool {
@@ -271,20 +268,6 @@ const COUNT: Action = Action {
     }),
 };
 
-const COMPARE: Action = Action {
-    name: "compare",
-    desc: "Check whether two images show the same picture",
-    fields: &[
-        Field { label: "Image A", ..IMAGE },
-        Field { label: "Image B", ..IMAGE },
-    ],
-    run: Run::Live(|v, out, _stop| {
-        // "Copy as path" on Windows puts quotes around the path.
-        let image = |raw: &str, label| path(raw.trim().trim_matches('"'), label);
-        imgdiff::run_compare(&image(&v[0], "Image A")?, &image(&v[1], "Image B")?, out).map(drop)
-    }),
-};
-
 const DUPES: Action = Action {
     name: "dupes",
     desc: "Find zips and folders whose first images show the same picture",
@@ -296,14 +279,6 @@ const DUPES: Action = Action {
         saved: Some(crate::pack::done_root),
     }],
     run: Run::Live(|v, out, stop| dupes::run_dupes(&path(&v[0], "Folder")?, out, stop).map(drop)),
-};
-
-const IMAGE: Field = Field {
-    label: "Image",
-    help: "An image file (jpg, png, webp, gif, bmp, tiff). Ctrl-O picks one, or paste its path",
-    kind: Kind::Image,
-    default: "",
-    saved: None,
 };
 
 const PACK: Action = Action {

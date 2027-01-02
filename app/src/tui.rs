@@ -449,7 +449,7 @@ impl App {
             Kind::Toggle => return,
             // A hidden value cannot be edited in place: the paste is the new value.
             Kind::Secret => value.clear(),
-            Kind::Text | Kind::Folder | Kind::FolderOrZip | Kind::Image => {}
+            Kind::Text | Kind::Folder | Kind::FolderOrZip => {}
         }
         value.extend(text.chars().filter(|c| !c.is_control()));
     }
@@ -818,8 +818,7 @@ fn draw_dir(f: &mut Frame, p: &Picker, field: Option<&str>, area: Rect) {
         (Some(label), false) => {
             let what = match p.files() {
                 [] => "Enter opens a folder",
-                ["zip"] => "Enter opens a folder or picks a zip",
-                _ => "Enter opens a folder or picks an image",
+                _ => "Enter opens a folder or picks a zip",
             };
             format!(" {label}: {what}; Space (or Enter on ./) puts the folder in the field; s saves it. Paste a path to jump.")
         }
@@ -884,7 +883,7 @@ fn draw_form(f: &mut Frame, app: &App, area: Rect) {
                 let on = app.values[i] == "true";
                 spans.push(Span::raw(if on { "[x] on" } else { "[ ] off" }));
             }
-            Kind::Text | Kind::Secret | Kind::Folder | Kind::FolderOrZip | Kind::Image => {
+            Kind::Text | Kind::Secret | Kind::Folder | Kind::FolderOrZip => {
                 let value = &app.values[i];
                 spans.push(Span::raw(match field.kind {
                     // Never on screen: only how much was entered.
@@ -997,7 +996,7 @@ mod tests {
         let app = App::new();
         let text = screen_text(&app);
         assert!(text.contains("tools[3]"), "{text}");
-        assert!(text.contains("manga") && text.contains("count, pack, compare, dupes"), "{text}");
+        assert!(text.contains("manga") && text.contains("count, pack, dupes"), "{text}");
         assert!(text.contains("quiz") && text.contains("start, check, activity"), "{text}");
         assert!(text.contains("auth"));
         assert!(!text.contains("ichigo") && !text.contains("zipsort"), "{text}");
@@ -1386,38 +1385,6 @@ mod tests {
         app.on_key(ctrl_o);
         press(&mut app, KeyCode::Esc);
         assert_eq!((app.screen, app.values[2].clone()), (Screen::Form, root.join("out").display().to_string()));
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn compare_picks_images_and_names_a_missing_one() {
-        let root = std::env::temp_dir().join(format!("sec-tools-compare-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        for file in ["a.PNG", "b.zip"] {
-            std::fs::write(root.join(file), b"").unwrap();
-        }
-        let mut app = App::new();
-        app.saved_dirs = None;
-        press(&mut app, KeyCode::Enter);
-        press(&mut app, KeyCode::Down);
-        press(&mut app, KeyCode::Down);
-        press(&mut app, KeyCode::Enter);
-        assert_eq!((app.cur_action().name, app.screen), ("compare", Screen::Form));
-        app.values[0] = root.display().to_string();
-        press(&mut app, KeyCode::F(2));
-        let text = screen_text(&app);
-        assert!(text.contains("a.PNG") && !text.contains("b.zip"), "{text}");
-        press(&mut app, KeyCode::End);
-        press(&mut app, KeyCode::Enter);
-        assert_eq!(app.values[0], root.join("a.PNG").display().to_string());
-
-        // Quotes, as "Copy as path" on Windows puts them, are no part of the path.
-        app.values[0] = format!("\"{}\"", root.join("none.png").display());
-        app.values[1] = app.values[0].clone();
-        press(&mut app, KeyCode::Enter);
-        wait_done(&mut app);
-        assert!(app.output.iter().any(|l| l.contains("Error: cannot read") && !l.contains('"')), "{:?}", app.output);
         let _ = std::fs::remove_dir_all(&root);
     }
 

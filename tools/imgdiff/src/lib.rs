@@ -9,9 +9,6 @@ use std::fs;
 use std::io::{Cursor, Write};
 use std::path::Path;
 
-/// File types that can be read. The content decides, not the extension.
-pub const EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff"];
-
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Verdict {
     SameFile,

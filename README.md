@@ -87,7 +87,7 @@ một lệnh con (`sec-tools manga <lệnh>`):
 |---|---|
 | `count` | Đếm số ảnh trong từng zip |
 | `pack` | Rezip, cắt zip quá N ảnh, xếp vào các folder tối đa N ảnh; có thể upload lên ichigo.moe ngay sau đó và tải bản dịch về |
-| `compare` | Kiểm tra hai ảnh có giống nhau không |
+| `compare` (chỉ dòng lệnh) | Kiểm tra hai ảnh có giống nhau không |
 | `dupes` | Tìm các zip và folder có ảnh đầu tiên giống nhau |
 | `split` (chỉ dòng lệnh) | Chia một zip thành nhiều zip nhỏ, mỗi zip N ảnh, theo thứ tự trang |
 | `rezip` (chỉ dòng lệnh) | Đưa mọi zip và folder về cùng một dạng: `{tên}.zip` chứa `{tên}/` rồi tới ảnh |
@@ -242,7 +242,7 @@ của trang.
 
 ### compare: hai ảnh có giống nhau không
 
-Chọn hai ảnh (`Ctrl-O` để duyệt, hoặc dán đường dẫn), hoặc gõ:
+Lệnh này chỉ có ở dòng lệnh:
 
 ```sh
 sec-tools manga compare a.jpg b.png
